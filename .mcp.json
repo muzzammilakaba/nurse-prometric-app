@@ -1,0 +1,16 @@
+{
+	"mcpServers": {
+		"shadcn": {
+			"type": "stdio",
+			"command": "npx",
+			"args": [
+				"--yes",
+				"shadcn@latest",
+				"mcp"
+			],
+			"tools": [
+				"*"
+			]
+		}
+	}
+}
