@@ -1924,6 +1924,105 @@ app.post('/api/attempts', authRequired, async (req, res) => {
   res.status(201).json(attempt);
 });
 
+app.post('/api/admin/questions/import', adminRequired, async (req, res) => {
+  const materials = Array.isArray(req.body?.materials) ? req.body.materials : [];
+  const questions = Array.isArray(req.body?.questions) ? req.body.questions : [];
+  if (!materials.length && !questions.length) {
+    return res.status(400).json({ message: 'No materials or questions were supplied.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    let materialCount = 0;
+    for (const material of materials) {
+      const id = String(material.id || '').trim();
+      if (!id) continue;
+      const uploadedAt = material.uploadedAt || material.uploaded_at || new Date().toISOString();
+      const result = await client.query(
+        `INSERT INTO materials
+          (id, title, filename, size, uploaded_at, page_count, text_preview, status, storage_path)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (id) DO UPDATE SET
+           title = EXCLUDED.title,
+           filename = EXCLUDED.filename,
+           size = EXCLUDED.size,
+           uploaded_at = EXCLUDED.uploaded_at,
+           page_count = EXCLUDED.page_count,
+           text_preview = EXCLUDED.text_preview,
+           status = EXCLUDED.status`,
+        [
+          id,
+          String(material.title || material.filename || 'Study material').trim(),
+          String(material.filename || '').trim(),
+          Number(material.size) || 0,
+          uploadedAt,
+          Number(material.pageCount ?? material.page_count) || 1,
+          String(material.textPreview || material.text_preview || ''),
+          String(material.status || 'ready'),
+          material.storagePath || material.storage_path || null,
+        ],
+      );
+      materialCount += result.rowCount;
+    }
+
+    let questionCount = 0;
+    for (const question of questions) {
+      const id = String(question.id || '').trim();
+      const text = String(question.question || '').trim();
+      const options = Array.isArray(question.options) ? question.options : [];
+      const correctIndex = Number(question.correctIndex ?? question.correct_index);
+      if (!id || !text || options.length < 2 || !Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= options.length) continue;
+
+      const materialId = String(question.materialId || question.material_id || '').trim() || null;
+      const materialName = String(question.material || 'Manual entry').trim();
+      await client.query(
+        `INSERT INTO questions
+          (id, material_id, material, category, study_topic, type, question, options, correct_index,
+           explanation, source_evidence, ai_generated, review_status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO UPDATE SET
+           material_id = EXCLUDED.material_id,
+           material = EXCLUDED.material,
+           category = EXCLUDED.category,
+           study_topic = EXCLUDED.study_topic,
+           type = EXCLUDED.type,
+           question = EXCLUDED.question,
+           options = EXCLUDED.options,
+           correct_index = EXCLUDED.correct_index,
+           explanation = EXCLUDED.explanation,
+           source_evidence = EXCLUDED.source_evidence,
+           ai_generated = EXCLUDED.ai_generated,
+           review_status = EXCLUDED.review_status`,
+        [
+          id,
+          materialId,
+          materialName,
+          question.category || null,
+          question.studyTopic || question.study_topic || null,
+          question.type || 'multiple_choice',
+          text,
+          JSON.stringify(options),
+          correctIndex,
+          String(question.explanation || ''),
+          question.sourceEvidence || question.source_evidence || null,
+          Boolean(question.aiGenerated ?? question.ai_generated),
+          question.reviewStatus || question.review_status || null,
+        ],
+      );
+      questionCount += 1;
+    }
+    await client.query('COMMIT');
+    res.json({ message: 'Question data synchronized.', materialCount, questionCount });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Could not import question data:', error.message);
+    res.status(500).json({ message: 'Could not import question data.' });
+  } finally {
+    client.release();
+  }
+});
+
 app.post('/api/questions', adminRequired, async (req, res) => {
   const payload = req.body || {};
   const options = Array.isArray(payload.options)
