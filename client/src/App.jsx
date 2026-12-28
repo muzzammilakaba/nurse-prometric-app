@@ -187,6 +187,9 @@ function App() {
   const [authForm, setAuthForm] = useState({ displayName: '', email: '', password: '' })
   const [materials, setMaterials] = useState([])
   const [questions, setQuestions] = useState([])
+  const [examinationCatalog, setExaminationCatalog] = useState([])
+  const [selectedExamination, setSelectedExamination] = useState(null)
+  const [selectedPathway, setSelectedPathway] = useState(null)
   const [attempts, setAttempts] = useState([])
   const [practiceUsage, setPracticeUsage] = useState(EMPTY_PRACTICE_USAGE)
   const [practiceAnswerPending, setPracticeAnswerPending] = useState(false)
@@ -252,8 +255,13 @@ function App() {
   const loadData = useCallback(async () => {
     const requests = [
       api.get('/materials'),
+      api.get('/examination-catalog'),
       api.get('/questions', { params: { examinationCategory: 'prometric' } }),
       api.get('/questions', { params: { examinationCategory: 'nclex' } }),
+      api.get('/questions', { params: { examinationCategory: 'usmle' } }),
+      api.get('/questions', { params: { examinationCategory: 'plab' } }),
+      api.get('/questions', { params: { examinationCategory: 'ielts' } }),
+      api.get('/questions', { params: { examinationCategory: 'gre' } }),
       api.get('/health'),
       api.get('/attempts'),
       api.get('/payments'),
@@ -266,8 +274,13 @@ function App() {
     if (user?.role === 'admin') requests.push(api.get('/admin/payments'))
     const [
       materialsRes,
+      catalogRes,
       questionsRes,
       nclexQuestionsRes,
+      usmleQuestionsRes,
+      plabQuestionsRes,
+      ieltsQuestionsRes,
+      greQuestionsRes,
       healthRes,
       attemptsRes,
       paymentsRes,
@@ -280,9 +293,14 @@ function App() {
     ] = await Promise.all(requests)
     return {
       materials: materialsRes.data || [],
+      examinationCatalog: catalogRes.data || [],
       questions: [
         ...(questionsRes.data || []),
         ...(nclexQuestionsRes.data || []),
+        ...(usmleQuestionsRes.data || []),
+        ...(plabQuestionsRes.data || []),
+        ...(ieltsQuestionsRes.data || []),
+        ...(greQuestionsRes.data || []),
       ],
       aiAvailable: Boolean(healthRes.data.aiQuestionGeneration),
       paymentsEnabled: Boolean(healthRes.data.paymentsEnabled),
@@ -304,6 +322,7 @@ function App() {
 
   const updateData = useCallback(({
     materials: nextMaterials,
+    examinationCatalog: nextExaminationCatalog,
     questions: nextQuestions,
     aiAvailable: nextAiAvailable,
     paymentsEnabled: nextPaymentsEnabled,
@@ -317,6 +336,7 @@ function App() {
     adminPayments: nextAdminPayments,
   }) => {
     setMaterials(nextMaterials)
+    setExaminationCatalog(nextExaminationCatalog)
     setQuestions(nextQuestions)
     setAiAvailable(nextAiAvailable)
     setPaymentsEnabled(nextPaymentsEnabled)
@@ -1096,6 +1116,7 @@ function App() {
     practice: 'Practice questions',
     'mock-examinations': 'Mock Examinations',
     nclex: 'NCLEX-RN',
+    'examination-detail': 'Examination',
     exam: PROMETRIC_EXAM_NAME,
     materials: 'Study materials',
     history: 'Exam history',
@@ -1232,7 +1253,7 @@ function App() {
           {navigationItems.map((item) => (
             <button
               key={item.id}
-              className={`sidebar-nav-item${viewMode === item.id || (item.id === 'mock-examinations' && (viewMode === 'exam' || viewMode === 'nclex')) ? ' active' : ''}`}
+              className={`sidebar-nav-item${viewMode === item.id || (item.id === 'mock-examinations' && (viewMode === 'exam' || viewMode === 'nclex' || viewMode === 'examination-detail')) ? ' active' : ''}`}
               onClick={() => handleViewModeChange(item.id)}
               aria-current={viewMode === item.id ? 'page' : undefined}
               title={sidebarCollapsed ? item.label : undefined}
@@ -2018,33 +2039,98 @@ function App() {
               <p>Choose your examination and prepare with structured practice questions, realistic mock tests, and performance tracking designed for your professional nursing goals.</p>
             </div>
             <div className="mock-examination-grid">
-              <article className="mock-examination-card prometric-card">
-                <div className="mock-examination-icon"><NursingEquipmentIcon name="stopwatch" size={58} /></div>
-                <p className="mock-examination-type">International Nursing Licensing</p>
-                <h4>Nurse Prometric CBT</h4>
-                <p>Prepare for international nursing licensing examinations with structured Computer-Based Testing practice for healthcare professionals seeking opportunities in the Gulf region.</p>
-                <div className="mock-examination-meta">
-                  <span>{questions.filter((question) => (question.examinationCategory || 'prometric') === 'prometric').length} questions available</span>
-                  <span>UAE · Qatar · Saudi Arabia</span>
-                </div>
-                <button className="primary" onClick={() => handleViewModeChange('exam')}>
-                  Explore Examination <Icon name="arrow" size={18} />
-                </button>
-              </article>
-              <article className="mock-examination-card nclex-card">
-                <div className="mock-examination-icon"><NursingEquipmentIcon name="clipboard" size={58} /></div>
-                <p className="mock-examination-type">Registered Nurse Licensure</p>
-                <h4>NCLEX-RN</h4>
-                <p>Prepare for the National Council Licensure Examination for Registered Nurses through practice questions, clinical judgment exercises, and realistic examination simulations.</p>
-                <div className="mock-examination-meta">
-                  <span>{nclexQuestionCount} questions available</span>
-                  <span>Independent question bank</span>
-                </div>
-                <button className="secondary" onClick={() => handleViewModeChange('nclex')}>
-                  Explore Examination <Icon name="arrow" size={18} />
-                </button>
-              </article>
+              {(examinationCatalog.length ? examinationCatalog : [
+                { id: 'prometric', name: 'Nurse Prometric CBT', subtitle: 'UAE, Qatar and Saudi Arabia Nursing Licensing Examinations', description: 'Prepare for international nursing licensing examinations.', questionCount: 0, pathways: [] },
+                { id: 'nclex', name: 'NCLEX-RN', subtitle: 'National Council Licensure Examination', description: 'Prepare for registered nurse licensure.', questionCount: 0, pathways: [] },
+                { id: 'usmle', name: 'USMLE', subtitle: 'United States Medical Licensing Examination', description: 'Prepare for medical knowledge and clinical reasoning assessments.', questionCount: 0, pathways: [] },
+                { id: 'plab', name: 'PLAB', subtitle: 'Professional and Linguistic Assessments Board', description: 'Prepare for UK medical knowledge and clinical skills assessments.', questionCount: 0, pathways: [] },
+                { id: 'ielts', name: 'IELTS', subtitle: 'International English Language Testing System', description: 'Prepare across Listening, Reading, Writing and Speaking.', questionCount: 0, pathways: [] },
+                { id: 'gre', name: 'GRE', subtitle: 'Graduate Record Examination', description: 'Prepare across Analytical Writing, Verbal Reasoning and Quantitative Reasoning.', questionCount: 0, pathways: [] },
+              ]).map((examination) => (
+                <article className={`mock-examination-card ${examination.id}-card`} key={examination.id}>
+                  <div className="mock-examination-icon">
+                    <NursingEquipmentIcon name={examination.id === 'ielts' ? 'book' : examination.id === 'gre' ? 'chart' : examination.id === 'plab' ? 'stethoscope' : 'stopwatch'} size={58} />
+                  </div>
+                  <p className="mock-examination-type">{examination.subtitle || examination.shortName}</p>
+                  <h4>{examination.name}</h4>
+                  <p>{examination.description}</p>
+                  <div className="mock-examination-meta">
+                    <span>{examination.questionCount} questions available</span>
+                    <span>{examination.pathways?.length ? `${examination.pathways.length} pathway${examination.pathways.length === 1 ? '' : 's'}` : 'Independent examination environment'}</span>
+                  </div>
+                  <button
+                    className={examination.id === 'prometric' ? 'primary' : 'secondary'}
+                    onClick={() => {
+                      setSelectedExamination(examination);
+                      setSelectedPathway(examination.pathways?.[0] || null);
+                      if (examination.id === 'prometric') handleViewModeChange('exam');
+                      else if (examination.id === 'nclex') handleViewModeChange('nclex');
+                      else handleViewModeChange('examination-detail');
+                    }}
+                  >
+                    Explore Examination <Icon name="arrow" size={18} />
+                  </button>
+                </article>
+              ))}
             </div>
+          </section>
+        )}
+
+        {viewMode === 'examination-detail' && selectedExamination && (
+          <section className="examination-detail-page">
+            <div className="mock-examinations-heading">
+              <p className="eyebrow muted">{selectedExamination.subtitle || selectedExamination.name}</p>
+              <h3>{selectedExamination.name}</h3>
+              <p>{selectedExamination.description}</p>
+            </div>
+            {selectedExamination.pathways?.length > 0 && (
+              <div className="examination-pathway-tabs" role="tablist" aria-label="Examination pathways">
+                {selectedExamination.pathways.map((pathway) => (
+                  <button
+                    key={pathway.id}
+                    className={selectedPathway?.id === pathway.id ? 'active' : ''}
+                    onClick={() => setSelectedPathway(pathway)}
+                    role="tab"
+                    aria-selected={selectedPathway?.id === pathway.id}
+                  >
+                    {pathway.name}
+                  </button>
+                ))}
+              </div>
+            )}
+            {selectedPathway && (
+              <div className="examination-detail-content">
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow muted">EXAMINATION PATHWAY</p>
+                    <h3>{selectedPathway.name}</h3>
+                    {selectedPathway.description && <p className="section-description">{selectedPathway.description}</p>}
+                  </div>
+                  <span className="material-total">
+                    {questions.filter((question) =>
+                      question.examinationCategory === selectedExamination.id &&
+                      (!question.examinationPathway || question.examinationPathway === selectedPathway.id)
+                    ).length} questions available
+                  </span>
+                </div>
+                {selectedPathway.subjects?.length > 0 ? (
+                  <div className="nclex-category-grid">
+                    {selectedPathway.subjects.map((subject) => (
+                      <article className="nclex-category-card" key={subject.id}>
+                        <Icon name="book" size={24} />
+                        <h4>{subject.name}</h4>
+                        <p>{subject.description || 'No published questions for this subject yet.'}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-state-card">No subjects or published questions have been added for this pathway yet.</div>
+                )}
+              </div>
+            )}
+            {!selectedExamination.pathways?.length && (
+              <div className="empty-state-card">No examination pathways or published question banks have been configured yet.</div>
+            )}
           </section>
         )}
 
@@ -2406,6 +2492,10 @@ function App() {
               >
                 <option value="prometric">Nurse Prometric CBT</option>
                 <option value="nclex">NCLEX-RN</option>
+                <option value="usmle">USMLE</option>
+                <option value="plab">PLAB</option>
+                <option value="ielts">IELTS</option>
+                <option value="gre">GRE</option>
               </select>
             </div>
             {manualForm.examinationCategory === 'nclex' ? (
@@ -2490,7 +2580,7 @@ function App() {
             { id: 'mock-examinations', label: 'Mock exams', icon: 'clock' },
           ].map((item) => (
             <button
-              className={viewMode === item.id || (item.id === 'mock-examinations' && (viewMode === 'exam' || viewMode === 'nclex')) ? 'active' : ''}
+              className={viewMode === item.id || (item.id === 'mock-examinations' && (viewMode === 'exam' || viewMode === 'nclex' || viewMode === 'examination-detail')) ? 'active' : ''}
               key={item.id}
               onClick={() => handleViewModeChange(item.id)}
               aria-current={viewMode === item.id ? 'page' : undefined}

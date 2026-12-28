@@ -3171,7 +3171,43 @@ button.answer-option:hover:not(:disabled) {
   gap: 18px;
 }
 
+.mock-examination-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .mock-examination-card,
+.examination-detail-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px 20px 44px;
+}
+
+.examination-pathway-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.examination-pathway-tabs button {
+  border: 1px solid var(--prep-border);
+  border-radius: 999px;
+  padding: 9px 13px;
+  background: var(--prep-white);
+  color: var(--prep-muted);
+  font-weight: 900;
+}
+
+.examination-pathway-tabs button.active {
+  border-color: var(--prep-blue);
+  background: var(--prep-blue);
+  color: #fff;
+}
+
+.examination-detail-content {
+  margin-top: 8px;
+}
+
 .nclex-category-card {
   border: 1px solid var(--prep-border);
   border-radius: var(--prep-radius);
@@ -3266,6 +3302,9 @@ button.answer-option:hover:not(:disabled) {
 }
 
 @media (max-width: 900px) {
+  .mock-examination-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .nclex-category-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -22,6 +22,34 @@ CREATE TABLE IF NOT EXISTS examination_categories (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   short_name TEXT,
+  subtitle TEXT,
+  description TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE examination_categories
+  ADD COLUMN IF NOT EXISTS subtitle TEXT,
+  ADD COLUMN IF NOT EXISTS description TEXT;
+
+CREATE TABLE IF NOT EXISTS examination_pathways (
+  id TEXT PRIMARY KEY,
+  examination_category TEXT NOT NULL REFERENCES examination_categories(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  duration_minutes INTEGER,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS examination_subjects (
+  id TEXT PRIMARY KEY,
+  examination_category TEXT NOT NULL REFERENCES examination_categories(id) ON DELETE CASCADE,
+  pathway_id TEXT REFERENCES examination_pathways(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -29,10 +57,121 @@ CREATE TABLE IF NOT EXISTS examination_categories (
 INSERT INTO examination_categories (id, name, short_name)
 VALUES
   ('prometric', 'Nurse Prometric CBT', 'Prometric'),
-  ('nclex', 'NCLEX-RN', 'NCLEX-RN')
+  ('nclex', 'NCLEX-RN', 'NCLEX-RN'),
+  ('usmle', 'United States Medical Licensing Examination', 'USMLE'),
+  ('plab', 'Professional and Linguistic Assessments Board', 'PLAB'),
+  ('ielts', 'International English Language Testing System', 'IELTS'),
+  ('gre', 'Graduate Record Examination', 'GRE')
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   short_name = EXCLUDED.short_name;
+
+UPDATE examination_categories SET
+  subtitle = CASE id
+    WHEN 'prometric' THEN 'UAE, Qatar and Saudi Arabia Nursing Licensing Examinations'
+    WHEN 'nclex' THEN 'National Council Licensure Examination for Registered Nurses'
+    WHEN 'usmle' THEN 'United States Medical Licensing Examination'
+    WHEN 'plab' THEN 'Professional and Linguistic Assessments Board'
+    WHEN 'ielts' THEN 'International English Language Testing System'
+    WHEN 'gre' THEN 'Graduate Record Examination'
+  END,
+  description = CASE id
+    WHEN 'prometric' THEN 'Prepare for international nursing licensing examinations with structured Computer-Based Testing practice.'
+    WHEN 'nclex' THEN 'Prepare for registered nurse licensure with clinical judgment and NGN-style practice.'
+    WHEN 'usmle' THEN 'Prepare for medical knowledge assessments, clinical reasoning, and examination simulations.'
+    WHEN 'plab' THEN 'Prepare for applied medical knowledge and UK clinical practice scenarios.'
+    WHEN 'ielts' THEN 'Prepare across Listening, Reading, Writing, and Speaking.'
+    WHEN 'gre' THEN 'Prepare across Analytical Writing, Verbal Reasoning, and Quantitative Reasoning.'
+  END;
+
+INSERT INTO examination_pathways (id, examination_category, name, description, duration_minutes, sort_order)
+VALUES
+  ('prometric-main', 'prometric', 'UAE, Qatar and Saudi Arabia Prometric', 'International nursing licensing preparation', 195, 1),
+  ('nclex-rn', 'nclex', 'NCLEX-RN', 'Registered nurse licensure preparation', NULL, 1),
+  ('usmle-step-1', 'usmle', 'USMLE Step 1', 'Foundational medical sciences', NULL, 1),
+  ('usmle-step-2-ck', 'usmle', 'USMLE Step 2 CK', 'Clinical knowledge and patient care', NULL, 2),
+  ('usmle-step-3', 'usmle', 'USMLE Step 3', 'Clinical decision-making and patient management', NULL, 3),
+  ('plab-1', 'plab', 'PLAB 1', 'Applied medical knowledge', NULL, 1),
+  ('plab-2', 'plab', 'PLAB 2', 'Clinical and professional skills OSCE practice', NULL, 2),
+  ('ielts-academic', 'ielts', 'IELTS Academic', 'Academic study and professional registration preparation', NULL, 1),
+  ('ielts-general', 'ielts', 'IELTS General Training', 'Migration and general professional preparation', NULL, 2),
+  ('gre-general', 'gre', 'GRE General Test', 'Graduate admissions preparation', NULL, 1)
+ON CONFLICT (id) DO UPDATE SET
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  duration_minutes = EXCLUDED.duration_minutes,
+  sort_order = EXCLUDED.sort_order;
+
+INSERT INTO examination_subjects (id, examination_category, pathway_id, name, sort_order)
+VALUES
+  ('prometric-fundamentals', 'prometric', 'prometric-main', 'Nursing Fundamentals', 1),
+  ('prometric-adult', 'prometric', 'prometric-main', 'Adult Nursing', 2),
+  ('prometric-maternal-child', 'prometric', 'prometric-main', 'Maternal-Child Nursing', 3),
+  ('prometric-leadership', 'prometric', 'prometric-main', 'Nursing Management and Leadership', 4),
+  ('nclex-safe-care', 'nclex', 'nclex-rn', 'Safe and Effective Care Environment', 1),
+  ('nclex-health-promotion', 'nclex', 'nclex-rn', 'Health Promotion and Maintenance', 2),
+  ('nclex-psychosocial', 'nclex', 'nclex-rn', 'Psychosocial Integrity', 3),
+  ('nclex-physiological', 'nclex', 'nclex-rn', 'Physiological Integrity', 4),
+  ('nclex-ngn', 'nclex', 'nclex-rn', 'Clinical Judgment and Next Generation NCLEX', 5),
+  ('usmle-s1-anatomy', 'usmle', 'usmle-step-1', 'Anatomy', 1),
+  ('usmle-s1-physiology', 'usmle', 'usmle-step-1', 'Physiology', 2),
+  ('usmle-s1-biochemistry', 'usmle', 'usmle-step-1', 'Biochemistry and Molecular Biology', 3),
+  ('usmle-s1-pathology', 'usmle', 'usmle-step-1', 'Pathology', 4),
+  ('usmle-s1-pharmacology', 'usmle', 'usmle-step-1', 'Pharmacology', 5),
+  ('usmle-s1-microbiology', 'usmle', 'usmle-step-1', 'Microbiology and Immunology', 6),
+  ('usmle-s1-behavioral', 'usmle', 'usmle-step-1', 'Behavioral Sciences', 7),
+  ('usmle-s1-genetics', 'usmle', 'usmle-step-1', 'Genetics', 8),
+  ('usmle-s1-epidemiology', 'usmle', 'usmle-step-1', 'Biostatistics and Epidemiology', 9),
+  ('usmle-s1-multisystem', 'usmle', 'usmle-step-1', 'Multisystem Processes', 10),
+  ('usmle-s2-internal', 'usmle', 'usmle-step-2-ck', 'Internal Medicine', 1),
+  ('usmle-s2-surgery', 'usmle', 'usmle-step-2-ck', 'Surgery', 2),
+  ('usmle-s2-pediatrics', 'usmle', 'usmle-step-2-ck', 'Pediatrics', 3),
+  ('usmle-s2-obgyn', 'usmle', 'usmle-step-2-ck', 'Obstetrics and Gynecology', 4),
+  ('usmle-s2-psychiatry', 'usmle', 'usmle-step-2-ck', 'Psychiatry', 5),
+  ('usmle-s2-preventive', 'usmle', 'usmle-step-2-ck', 'Preventive Medicine', 6),
+  ('usmle-s2-emergency', 'usmle', 'usmle-step-2-ck', 'Emergency Medicine', 7),
+  ('usmle-s2-diagnosis', 'usmle', 'usmle-step-2-ck', 'Clinical Diagnosis', 8),
+  ('usmle-s2-management', 'usmle', 'usmle-step-2-ck', 'Patient Management', 9),
+  ('usmle-s2-ethics', 'usmle', 'usmle-step-2-ck', 'Ethics and Patient Safety', 10),
+  ('usmle-s3-management', 'usmle', 'usmle-step-3', 'Clinical Management', 1),
+  ('usmle-s3-diagnosis', 'usmle', 'usmle-step-3', 'Diagnosis and Prognosis', 2),
+  ('usmle-s3-preventive', 'usmle', 'usmle-step-3', 'Preventive Medicine', 3),
+  ('usmle-s3-biostatistics', 'usmle', 'usmle-step-3', 'Biostatistics', 4),
+  ('usmle-s3-ethics', 'usmle', 'usmle-step-3', 'Ethics', 5),
+  ('usmle-s3-safety', 'usmle', 'usmle-step-3', 'Patient Safety', 6),
+  ('usmle-s3-multisystem', 'usmle', 'usmle-step-3', 'Multisystem Clinical Scenarios', 7),
+  ('plab1-medicine', 'plab', 'plab-1', 'Medicine', 1),
+  ('plab1-surgery', 'plab', 'plab-1', 'Surgery', 2),
+  ('plab1-obgyn', 'plab', 'plab-1', 'Obstetrics and Gynaecology', 3),
+  ('plab1-paediatrics', 'plab', 'plab-1', 'Paediatrics', 4),
+  ('plab1-psychiatry', 'plab', 'plab-1', 'Psychiatry', 5),
+  ('plab1-emergency', 'plab', 'plab-1', 'Emergency Medicine', 6),
+  ('plab1-general-practice', 'plab', 'plab-1', 'General Practice', 7),
+  ('plab1-pharmacology', 'plab', 'plab-1', 'Clinical Pharmacology', 8),
+  ('plab1-ethics', 'plab', 'plab-1', 'Medical Ethics', 9),
+  ('plab1-public-health', 'plab', 'plab-1', 'Public Health', 10),
+  ('plab1-safety', 'plab', 'plab-1', 'Patient Safety', 11),
+  ('plab2-history', 'plab', 'plab-2', 'History Taking', 1),
+  ('plab2-examination', 'plab', 'plab-2', 'Physical Examination', 2),
+  ('plab2-communication', 'plab', 'plab-2', 'Communication Skills', 3),
+  ('plab2-bad-news', 'plab', 'plab-2', 'Breaking Bad News', 4),
+  ('plab2-management', 'plab', 'plab-2', 'Clinical Management', 5),
+  ('plab2-emergency', 'plab', 'plab-2', 'Emergency Scenarios', 6),
+  ('plab2-counselling', 'plab', 'plab-2', 'Patient Counselling', 7),
+  ('plab2-prescribing', 'plab', 'plab-2', 'Prescribing and Medication Safety', 8),
+  ('plab2-professionalism', 'plab', 'plab-2', 'Professionalism and Ethics', 9),
+  ('ielts-listening', 'ielts', NULL, 'Listening', 1),
+  ('ielts-reading', 'ielts', NULL, 'Reading', 2),
+  ('ielts-writing', 'ielts', NULL, 'Writing', 3),
+  ('ielts-speaking', 'ielts', NULL, 'Speaking', 4),
+  ('gre-writing', 'gre', 'gre-general', 'Analytical Writing', 1),
+  ('gre-verbal', 'gre', 'gre-general', 'Verbal Reasoning', 2),
+  ('gre-quantitative', 'gre', 'gre-general', 'Quantitative Reasoning', 3)
+ON CONFLICT (id) DO UPDATE SET
+  examination_category = EXCLUDED.examination_category,
+  pathway_id = EXCLUDED.pathway_id,
+  name = EXCLUDED.name,
+  sort_order = EXCLUDED.sort_order;
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -160,20 +299,31 @@ ALTER TABLE exam_attempts
 ALTER TABLE questions ADD COLUMN IF NOT EXISTS category TEXT;
 ALTER TABLE questions ADD COLUMN IF NOT EXISTS study_topic TEXT;
 ALTER TABLE questions ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS examination_pathway TEXT;
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS subtopic TEXT;
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS question_format TEXT NOT NULL DEFAULT 'single_answer';
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS media JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS difficulty TEXT;
 ALTER TABLE exam_sessions
   ADD COLUMN IF NOT EXISTS question_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE exam_sessions
   ADD COLUMN IF NOT EXISTS question_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE exam_sessions
   ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE exam_sessions
+  ADD COLUMN IF NOT EXISTS examination_pathway TEXT;
 ALTER TABLE exam_attempts
   ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE exam_attempts
+  ADD COLUMN IF NOT EXISTS examination_pathway TEXT;
 ALTER TABLE exam_payments
   ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE exam_payments
+  ADD COLUMN IF NOT EXISTS examination_pathway TEXT;
 ALTER TABLE questions DROP CONSTRAINT IF EXISTS questions_examination_category_check;
 ALTER TABLE questions
   ADD CONSTRAINT questions_examination_category_check
-  CHECK (examination_category IN ('prometric', 'nclex'))
+  CHECK (examination_category IN ('prometric', 'nclex', 'usmle', 'plab', 'ielts', 'gre'))
   NOT VALID;
 ALTER TABLE exam_sessions DROP CONSTRAINT IF EXISTS exam_sessions_payment_id_key;
 ALTER TABLE exam_credit_ledger

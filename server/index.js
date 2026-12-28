@@ -38,6 +38,14 @@ const SOURCE_BATCH_OVERLAP = 500;
 const MAX_EXAM_QUESTIONS = 150;
 const MAX_EXAM_DURATION_SECONDS = 3 * 60 * 60 + 15 * 60;
 const EXAM_DURATION_MS = MAX_EXAM_DURATION_SECONDS * 1000;
+const EXAMINATION_CATEGORIES = new Set([
+  'prometric',
+  'nclex',
+  'usmle',
+  'plab',
+  'ielts',
+  'gre',
+]);
 const PROMETRIC_CATEGORIES = [
   'Nursing Fundamentals',
   'Adult Nursing',
@@ -380,6 +388,11 @@ function mapQuestion(row) {
     materialId: row.material_id,
     material: row.material,
     examinationCategory: row.examination_category || 'prometric',
+    examinationPathway: row.examination_pathway || null,
+    subtopic: row.subtopic || null,
+    questionFormat: row.question_format || 'single_answer',
+    media: Array.isArray(row.media) ? row.media : [],
+    difficulty: row.difficulty || null,
     category: row.category || null,
     studyTopic: row.study_topic || null,
     type: row.type,
@@ -1181,21 +1194,56 @@ app.get('/api/health', async (_req, res) => {
       aiQuestionGeneration: Boolean(process.env.GEMINI_API_KEY),
       paymentsEnabled: !getPaystackConfigurationError(),
     });
-
-    app.get('/api/examination-categories', authRequired, async (_req, res) => {
-      const result = await pool.query(
-        'SELECT id, name, short_name, active FROM examination_categories ORDER BY created_at',
-      );
-      res.json(result.rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        shortName: row.short_name,
-        active: row.active,
-      })));
-    });
   } catch (error) {
     console.error('Database health check failed:', error.message);
     res.status(503).json({ status: 'error', message: 'Database is unavailable.' });
+  }
+});
+
+app.get('/api/examination-catalog', authRequired, async (_req, res) => {
+  try {
+    const categories = await pool.query(
+      'SELECT id, name, short_name, subtitle, description, active FROM examination_categories WHERE active = TRUE ORDER BY created_at',
+    );
+    const [pathways, subjects, questionCounts] = await Promise.all([
+      pool.query(
+        'SELECT id, examination_category, name, description, duration_minutes, sort_order FROM examination_pathways WHERE active = TRUE ORDER BY sort_order, name',
+      ),
+      pool.query(
+        'SELECT id, examination_category, pathway_id, name, description, sort_order FROM examination_subjects WHERE active = TRUE ORDER BY sort_order, name',
+      ),
+      pool.query(
+        'SELECT examination_category, COUNT(*)::int AS count FROM questions GROUP BY examination_category',
+      ),
+    ]);
+    const countByCategory = Object.fromEntries(
+      questionCounts.rows.map((row) => [row.examination_category, row.count]),
+    );
+    res.json(categories.rows.map((category) => ({
+      id: category.id,
+      name: category.name,
+      shortName: category.short_name,
+      subtitle: category.subtitle,
+      description: category.description,
+      questionCount: countByCategory[category.id] || 0,
+      pathways: pathways.rows
+        .filter((pathway) => pathway.examination_category === category.id)
+        .map((pathway) => ({
+          id: pathway.id,
+          name: pathway.name,
+          description: pathway.description,
+          durationMinutes: pathway.duration_minutes,
+          subjects: subjects.rows
+            .filter((subject) => subject.examination_category === category.id && subject.pathway_id === pathway.id)
+            .map((subject) => ({ id: subject.id, name: subject.name, description: subject.description })),
+        })),
+      subjects: subjects.rows
+        .filter((subject) => subject.examination_category === category.id && !subject.pathway_id)
+        .map((subject) => ({ id: subject.id, name: subject.name, description: subject.description })),
+    })));
+  } catch (error) {
+    console.error('Could not load examination catalog:', error.message);
+    res.status(500).json({ message: 'Could not load examination catalogue.' });
   }
 });
 
@@ -1565,7 +1613,7 @@ app.get('/api/admin/payments', adminRequired, async (req, res) => {
 app.get('/api/exam-sessions/active', authRequired, async (req, res) => {
   try {
     const examinationCategory = String(req.query.examinationCategory || 'prometric');
-    if (!['prometric', 'nclex'].includes(examinationCategory)) {
+    if (!EXAMINATION_CATEGORIES.has(examinationCategory)) {
       return res.status(400).json({ message: 'A valid examination category is required.' });
     }
     res.json({ exam: await getActiveExamSession(req.session.user.id, examinationCategory) });
@@ -1578,11 +1626,11 @@ app.get('/api/exam-sessions/active', authRequired, async (req, res) => {
 app.post('/api/exam-sessions/start', authRequired, async (req, res) => {
   try {
     const examinationCategory = String(req.body?.examinationCategory || 'prometric');
-    if (!['prometric', 'nclex'].includes(examinationCategory)) {
+    if (!EXAMINATION_CATEGORIES.has(examinationCategory)) {
       return res.status(400).json({ message: 'A valid examination category is required.' });
     }
-    if (examinationCategory === 'nclex') {
-      return res.status(409).json({ message: 'NCLEX-RN questions have not been added to the independent question bank yet.' });
+    if (examinationCategory !== 'prometric') {
+      return res.status(409).json({ message: 'This examination does not have a published full mock examination yet.' });
     }
     const activeExam = await getActiveExamSession(req.session.user.id, examinationCategory);
     if (activeExam) return res.json({ exam: activeExam, resumed: true });
@@ -1735,7 +1783,7 @@ app.get('/api/materials', authRequired, async (_req, res) => {
 
 app.get('/api/questions', authRequired, async (_req, res) => {
   const examinationCategory = String(_req.query.examinationCategory || 'prometric');
-  if (!['prometric', 'nclex'].includes(examinationCategory)) {
+  if (!EXAMINATION_CATEGORIES.has(examinationCategory)) {
     return res.status(400).json({ message: 'A valid examination category is required.' });
   }
   const result = await pool.query(
@@ -2014,19 +2062,30 @@ app.post('/api/admin/questions/import', adminRequired, async (req, res) => {
       const materialId = String(question.materialId || question.material_id || '').trim() || null;
       const materialName = String(question.material || 'Manual entry').trim();
       const examinationCategory = String(question.examinationCategory || question.examination_category || 'prometric');
-      if (!['prometric', 'nclex'].includes(examinationCategory)) continue;
+      const examinationPathway = String(question.examinationPathway || question.examination_pathway || '').trim() || null;
+      const subtopic = String(question.subtopic || '').trim() || null;
+      const questionFormat = String(question.questionFormat || question.question_format || 'single_answer').trim();
+      const media = Array.isArray(question.media) ? question.media : [];
+      const difficulty = String(question.difficulty || '').trim() || null;
+      if (!EXAMINATION_CATEGORIES.has(examinationCategory)) continue;
       await client.query(
         `INSERT INTO questions
-          (id, material_id, material, examination_category, category, study_topic, type, question, options, correct_index,
+          (id, material_id, material, examination_category, examination_pathway, subtopic, category, study_topic,
+           type, question_format, media, difficulty, question, options, correct_index,
            explanation, source_evidence, ai_generated, review_status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14::jsonb, $15, $16, $17, $18, $19)
          ON CONFLICT (id) DO UPDATE SET
            material_id = EXCLUDED.material_id,
            material = EXCLUDED.material,
            examination_category = EXCLUDED.examination_category,
+           examination_pathway = EXCLUDED.examination_pathway,
+           subtopic = EXCLUDED.subtopic,
            category = EXCLUDED.category,
            study_topic = EXCLUDED.study_topic,
            type = EXCLUDED.type,
+           question_format = EXCLUDED.question_format,
+           media = EXCLUDED.media,
+           difficulty = EXCLUDED.difficulty,
            question = EXCLUDED.question,
            options = EXCLUDED.options,
            correct_index = EXCLUDED.correct_index,
@@ -2039,9 +2098,14 @@ app.post('/api/admin/questions/import', adminRequired, async (req, res) => {
           materialId,
           materialName,
           examinationCategory,
+          examinationPathway,
+          subtopic,
           question.category || null,
           question.studyTopic || question.study_topic || null,
           question.type || 'multiple_choice',
+          questionFormat,
+          JSON.stringify(media),
+          difficulty,
           text,
           JSON.stringify(options),
           correctIndex,
@@ -2084,22 +2148,33 @@ app.post('/api/questions', adminRequired, async (req, res) => {
 
   const materialName = String(payload.material || 'Manual entry').trim();
   const examinationCategory = String(payload.examinationCategory || 'prometric');
-  if (!['prometric', 'nclex'].includes(examinationCategory)) {
+  const examinationPathway = String(payload.examinationPathway || '').trim() || null;
+  const subtopic = String(payload.subtopic || '').trim() || null;
+  const questionFormat = String(payload.questionFormat || 'single_answer').trim();
+  const media = Array.isArray(payload.media) ? payload.media : [];
+  const difficulty = String(payload.difficulty || '').trim() || null;
+  if (!EXAMINATION_CATEGORIES.has(examinationCategory)) {
     return res.status(400).json({ message: 'A valid examination category is required.' });
   }
   const materialResult = await pool.query('SELECT id FROM materials WHERE title = $1 LIMIT 1', [materialName]);
   const result = await pool.query(
     `INSERT INTO questions
-      (id, material_id, material, examination_category, category, study_topic, type, question, options, correct_index, explanation)
-     VALUES ($1, $2, $3, $4, $5, $6, 'multiple_choice', $7, $8::jsonb, $9, $10)
+      (id, material_id, material, examination_category, examination_pathway, subtopic,
+       category, study_topic, type, question_format, media, difficulty, question, options, correct_index, explanation)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'multiple_choice', $9, $10::jsonb, $11, $12, $13::jsonb, $14, $15)
      RETURNING *`,
     [
       `manual-${randomUUID()}`,
       materialResult.rows[0]?.id || null,
       materialName,
       examinationCategory,
+      examinationPathway,
+      subtopic,
       payload.category || null,
       payload.studyTopic || null,
+      questionFormat,
+      JSON.stringify(media),
+      difficulty,
       payload.question.trim(),
       JSON.stringify(options),
       correctIndex,
@@ -2129,6 +2204,11 @@ app.put('/api/questions/:id', adminRequired, async (req, res) => {
 
   const materialName = String(payload.material || 'Manual entry').trim();
   const examinationCategory = String(payload.examinationCategory || 'prometric');
+  const examinationPathway = String(payload.examinationPathway || '').trim() || null;
+  const subtopic = String(payload.subtopic || '').trim() || null;
+  const questionFormat = String(payload.questionFormat || 'single_answer').trim();
+  const media = Array.isArray(payload.media) ? payload.media : [];
+  const difficulty = String(payload.difficulty || '').trim() || null;
   let category = null;
   let studyTopic = null;
   if (examinationCategory === 'prometric') {
@@ -2138,7 +2218,7 @@ app.put('/api/questions/:id', adminRequired, async (req, res) => {
     }
     category = classification.category;
     studyTopic = classification.studyTopic;
-  } else if (examinationCategory === 'nclex') {
+  } else if (EXAMINATION_CATEGORIES.has(examinationCategory)) {
     category = String(payload.category || '').trim() || null;
     studyTopic = String(payload.studyTopic || '').trim().slice(0, 200) || null;
   } else {
@@ -2149,7 +2229,9 @@ app.put('/api/questions/:id', adminRequired, async (req, res) => {
     `UPDATE questions
      SET material_id = $2, material = $3, question = $4, options = $5::jsonb,
          correct_index = $6, explanation = $7, ai_generated = FALSE,
-         review_status = NULL, examination_category = $8, category = $9, study_topic = $10
+         review_status = NULL, examination_category = $8, examination_pathway = $9,
+         subtopic = $10, category = $11, study_topic = $12, question_format = $13,
+         media = $14::jsonb, difficulty = $15
      WHERE id = $1
      RETURNING *`,
     [
@@ -2161,8 +2243,13 @@ app.put('/api/questions/:id', adminRequired, async (req, res) => {
       correctIndex,
       String(payload.explanation || '').trim(),
       examinationCategory,
+      examinationPathway,
+      subtopic,
       category,
       studyTopic,
+      questionFormat,
+      JSON.stringify(media),
+      difficulty,
     ],
   );
   if (!result.rowCount) return res.status(404).json({ message: 'Question not found.' });
