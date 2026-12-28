@@ -3140,6 +3140,153 @@ button.answer-option:hover:not(:disabled) {
   }
 }
 
+.mock-examinations-page,
+.nclex-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px 20px 44px;
+}
+
+.mock-examinations-heading {
+  max-width: 760px;
+  margin-bottom: 22px;
+}
+
+.mock-examinations-heading h3 {
+  margin-bottom: 10px;
+  color: var(--prep-navy);
+  font-size: clamp(28px, 4vw, 44px);
+  letter-spacing: -0.04em;
+}
+
+.mock-examinations-heading p:last-child {
+  color: var(--prep-muted);
+  line-height: 1.65;
+}
+
+.mock-examination-grid,
+.nclex-category-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.mock-examination-card,
+.nclex-category-card {
+  border: 1px solid var(--prep-border);
+  border-radius: var(--prep-radius);
+  background: var(--prep-white);
+  box-shadow: var(--prep-shadow);
+}
+
+.mock-examination-card {
+  display: flex;
+  min-height: 330px;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 26px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mock-examination-card:hover,
+.nclex-category-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--prep-shadow-raised);
+}
+
+.mock-examination-icon {
+  display: grid;
+  width: 78px;
+  height: 78px;
+  margin-bottom: 18px;
+  place-items: center;
+  border-radius: 22px;
+  background: #edf4ff;
+  color: var(--prep-blue);
+}
+
+.nclex-card .mock-examination-icon {
+  background: #edf8e8;
+  color: #4a8f23;
+}
+
+.mock-examination-type {
+  margin-bottom: 6px;
+  color: var(--prep-blue);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mock-examination-card h4,
+.nclex-category-card h4 {
+  margin-bottom: 8px;
+  color: var(--prep-navy);
+  font-size: 24px;
+}
+
+.mock-examination-card > p:not(.mock-examination-type),
+.nclex-category-card p {
+  color: var(--prep-muted);
+  line-height: 1.55;
+}
+
+.mock-examination-meta {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: auto 0 18px;
+  color: var(--prep-muted);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.mock-examination-meta span {
+  border-radius: 999px;
+  background: var(--prep-bg);
+  padding: 7px 10px;
+}
+
+.nclex-category-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 18px;
+}
+
+.nclex-category-card {
+  min-height: 170px;
+  padding: 20px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.nclex-category-card svg {
+  margin-bottom: 14px;
+  color: var(--prep-blue);
+}
+
+@media (max-width: 900px) {
+  .nclex-category-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .mock-examinations-page,
+  .nclex-page {
+    padding-inline: 14px;
+  }
+
+  .mock-examination-grid,
+  .nclex-category-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mock-examination-card {
+    min-height: 300px;
+  }
+}
+
 @media (max-width: 900px) {
   .exam-package-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

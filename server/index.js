@@ -298,6 +298,7 @@ function mapExamSession(row, includeAnswers = false) {
   return {
     attemptId: row.attempt_id,
     paymentId: row.payment_id,
+    examinationCategory: row.examination_category || 'prometric',
     startedAt: new Date(row.started_at).getTime(),
     endsAt: new Date(row.expires_at).getTime(),
     completedAt: row.completed_at ? new Date(row.completed_at).getTime() : null,
@@ -378,6 +379,7 @@ function mapQuestion(row) {
     id: row.id,
     materialId: row.material_id,
     material: row.material,
+    examinationCategory: row.examination_category || 'prometric',
     category: row.category || null,
     studyTopic: row.study_topic || null,
     type: row.type,
@@ -471,12 +473,12 @@ async function getCreditWallet(userId) {
   }
 }
 
-async function getActiveExamSession(userId) {
+async function getActiveExamSession(userId, examinationCategory = 'prometric') {
   const result = await pool.query(
     `SELECT * FROM exam_sessions
-     WHERE user_id = $1 AND status = 'active'
+     WHERE user_id = $1 AND examination_category = $2 AND status = 'active'
      ORDER BY started_at DESC LIMIT 1`,
-    [userId],
+    [userId, examinationCategory],
   );
   const row = result.rows[0];
   if (!row) return null;
@@ -1179,6 +1181,18 @@ app.get('/api/health', async (_req, res) => {
       aiQuestionGeneration: Boolean(process.env.GEMINI_API_KEY),
       paymentsEnabled: !getPaystackConfigurationError(),
     });
+
+    app.get('/api/examination-categories', authRequired, async (_req, res) => {
+      const result = await pool.query(
+        'SELECT id, name, short_name, active FROM examination_categories ORDER BY created_at',
+      );
+      res.json(result.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        shortName: row.short_name,
+        active: row.active,
+      })));
+    });
   } catch (error) {
     console.error('Database health check failed:', error.message);
     res.status(503).json({ status: 'error', message: 'Database is unavailable.' });
@@ -1550,7 +1564,11 @@ app.get('/api/admin/payments', adminRequired, async (req, res) => {
 
 app.get('/api/exam-sessions/active', authRequired, async (req, res) => {
   try {
-    res.json({ exam: await getActiveExamSession(req.session.user.id) });
+    const examinationCategory = String(req.query.examinationCategory || 'prometric');
+    if (!['prometric', 'nclex'].includes(examinationCategory)) {
+      return res.status(400).json({ message: 'A valid examination category is required.' });
+    }
+    res.json({ exam: await getActiveExamSession(req.session.user.id, examinationCategory) });
   } catch (error) {
     console.error('Could not load active examination:', error.message);
     res.status(500).json({ message: 'Could not load your active examination.' });
@@ -1559,10 +1577,20 @@ app.get('/api/exam-sessions/active', authRequired, async (req, res) => {
 
 app.post('/api/exam-sessions/start', authRequired, async (req, res) => {
   try {
-    const activeExam = await getActiveExamSession(req.session.user.id);
+    const examinationCategory = String(req.body?.examinationCategory || 'prometric');
+    if (!['prometric', 'nclex'].includes(examinationCategory)) {
+      return res.status(400).json({ message: 'A valid examination category is required.' });
+    }
+    if (examinationCategory === 'nclex') {
+      return res.status(409).json({ message: 'NCLEX-RN questions have not been added to the independent question bank yet.' });
+    }
+    const activeExam = await getActiveExamSession(req.session.user.id, examinationCategory);
     if (activeExam) return res.json({ exam: activeExam, resumed: true });
 
-    const questionResult = await pool.query('SELECT * FROM questions ORDER BY created_at DESC');
+    const questionResult = await pool.query(
+      'SELECT * FROM questions WHERE examination_category = $1 ORDER BY created_at DESC',
+      [examinationCategory],
+    );
     const { questions: questionSnapshot, shortages } = selectPrometricQuestionSnapshot(
       questionResult.rows.map(mapQuestion),
     );
@@ -1587,9 +1615,9 @@ app.post('/api/exam-sessions/start', authRequired, async (req, res) => {
 
       const activeSession = await client.query(
         `SELECT * FROM exam_sessions
-         WHERE user_id = $1 AND status = 'active' AND expires_at > NOW()
+         WHERE user_id = $1 AND examination_category = $2 AND status = 'active' AND expires_at > NOW()
          ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
-        [req.session.user.id],
+        [req.session.user.id, examinationCategory],
       );
       if (activeSession.rowCount) {
         await client.query('COMMIT');
@@ -1627,13 +1655,14 @@ app.post('/api/exam-sessions/start', authRequired, async (req, res) => {
       const expiresAt = new Date(startedAt.getTime() + EXAM_DURATION_MS);
       const sessionResult = await client.query(
         `INSERT INTO exam_sessions
-          (attempt_id, payment_id, user_id, status, question_snapshot, question_ids, started_at, expires_at)
-         VALUES ($1, $2, $3, 'active', $4::jsonb, '[]'::jsonb, $5, $6)
+          (attempt_id, payment_id, user_id, examination_category, status, question_snapshot, question_ids, started_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'active', $5::jsonb, '[]'::jsonb, $6, $7)
          RETURNING *`,
         [
           attemptId,
           creditSource.rows[0].id,
           req.session.user.id,
+          examinationCategory,
           JSON.stringify(questionSnapshot),
           startedAt.toISOString(),
           expiresAt.toISOString(),
@@ -1705,7 +1734,14 @@ app.get('/api/materials', authRequired, async (_req, res) => {
 });
 
 app.get('/api/questions', authRequired, async (_req, res) => {
-  const result = await pool.query('SELECT * FROM questions ORDER BY created_at DESC');
+  const examinationCategory = String(_req.query.examinationCategory || 'prometric');
+  if (!['prometric', 'nclex'].includes(examinationCategory)) {
+    return res.status(400).json({ message: 'A valid examination category is required.' });
+  }
+  const result = await pool.query(
+    'SELECT * FROM questions WHERE examination_category = $1 ORDER BY created_at DESC',
+    [examinationCategory],
+  );
   res.json(result.rows.map(mapQuestion));
 });
 
@@ -1977,14 +2013,17 @@ app.post('/api/admin/questions/import', adminRequired, async (req, res) => {
 
       const materialId = String(question.materialId || question.material_id || '').trim() || null;
       const materialName = String(question.material || 'Manual entry').trim();
+      const examinationCategory = String(question.examinationCategory || question.examination_category || 'prometric');
+      if (!['prometric', 'nclex'].includes(examinationCategory)) continue;
       await client.query(
         `INSERT INTO questions
-          (id, material_id, material, category, study_topic, type, question, options, correct_index,
+          (id, material_id, material, examination_category, category, study_topic, type, question, options, correct_index,
            explanation, source_evidence, ai_generated, review_status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14)
          ON CONFLICT (id) DO UPDATE SET
            material_id = EXCLUDED.material_id,
            material = EXCLUDED.material,
+           examination_category = EXCLUDED.examination_category,
            category = EXCLUDED.category,
            study_topic = EXCLUDED.study_topic,
            type = EXCLUDED.type,
@@ -1999,6 +2038,7 @@ app.post('/api/admin/questions/import', adminRequired, async (req, res) => {
           id,
           materialId,
           materialName,
+          examinationCategory,
           question.category || null,
           question.studyTopic || question.study_topic || null,
           question.type || 'multiple_choice',
@@ -2043,16 +2083,23 @@ app.post('/api/questions', adminRequired, async (req, res) => {
   }
 
   const materialName = String(payload.material || 'Manual entry').trim();
+  const examinationCategory = String(payload.examinationCategory || 'prometric');
+  if (!['prometric', 'nclex'].includes(examinationCategory)) {
+    return res.status(400).json({ message: 'A valid examination category is required.' });
+  }
   const materialResult = await pool.query('SELECT id FROM materials WHERE title = $1 LIMIT 1', [materialName]);
   const result = await pool.query(
     `INSERT INTO questions
-      (id, material_id, material, type, question, options, correct_index, explanation)
-     VALUES ($1, $2, $3, 'multiple_choice', $4, $5::jsonb, $6, $7)
+      (id, material_id, material, examination_category, category, study_topic, type, question, options, correct_index, explanation)
+     VALUES ($1, $2, $3, $4, $5, $6, 'multiple_choice', $7, $8::jsonb, $9, $10)
      RETURNING *`,
     [
       `manual-${randomUUID()}`,
       materialResult.rows[0]?.id || null,
       materialName,
+      examinationCategory,
+      payload.category || null,
+      payload.studyTopic || null,
       payload.question.trim(),
       JSON.stringify(options),
       correctIndex,
@@ -2081,17 +2128,28 @@ app.put('/api/questions/:id', adminRequired, async (req, res) => {
   }
 
   const materialName = String(payload.material || 'Manual entry').trim();
-  const classification = normalizeQuestionClassification(payload);
-  if (!classification) {
-    return res.status(400).json({ message: 'Provide a valid Prometric category and an optional study topic of 200 characters or fewer.' });
+  const examinationCategory = String(payload.examinationCategory || 'prometric');
+  let category = null;
+  let studyTopic = null;
+  if (examinationCategory === 'prometric') {
+    const classification = normalizeQuestionClassification(payload);
+    if (!classification) {
+      return res.status(400).json({ message: 'Provide a valid Prometric category and an optional study topic of 200 characters or fewer.' });
+    }
+    category = classification.category;
+    studyTopic = classification.studyTopic;
+  } else if (examinationCategory === 'nclex') {
+    category = String(payload.category || '').trim() || null;
+    studyTopic = String(payload.studyTopic || '').trim().slice(0, 200) || null;
+  } else {
+    return res.status(400).json({ message: 'A valid examination category is required.' });
   }
-  const { category, studyTopic } = classification;
   const materialResult = await pool.query('SELECT id FROM materials WHERE title = $1 LIMIT 1', [materialName]);
   const result = await pool.query(
     `UPDATE questions
      SET material_id = $2, material = $3, question = $4, options = $5::jsonb,
          correct_index = $6, explanation = $7, ai_generated = FALSE,
-         review_status = NULL, category = $8, study_topic = $9
+         review_status = NULL, examination_category = $8, category = $9, study_topic = $10
      WHERE id = $1
      RETURNING *`,
     [
@@ -2102,6 +2160,7 @@ app.put('/api/questions/:id', adminRequired, async (req, res) => {
       JSON.stringify(options),
       correctIndex,
       String(payload.explanation || '').trim(),
+      examinationCategory,
       category,
       studyTopic,
     ],

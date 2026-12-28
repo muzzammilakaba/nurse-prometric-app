@@ -43,6 +43,7 @@ const defaultForm = {
   options: ['', '', '', ''],
   correctIndex: 0,
   explanation: '',
+  examinationCategory: 'prometric',
   category: null,
   studyTopic: '',
 }
@@ -251,7 +252,8 @@ function App() {
   const loadData = useCallback(async () => {
     const requests = [
       api.get('/materials'),
-      api.get('/questions'),
+      api.get('/questions', { params: { examinationCategory: 'prometric' } }),
+      api.get('/questions', { params: { examinationCategory: 'nclex' } }),
       api.get('/health'),
       api.get('/attempts'),
       api.get('/payments'),
@@ -265,6 +267,7 @@ function App() {
     const [
       materialsRes,
       questionsRes,
+      nclexQuestionsRes,
       healthRes,
       attemptsRes,
       paymentsRes,
@@ -277,7 +280,10 @@ function App() {
     ] = await Promise.all(requests)
     return {
       materials: materialsRes.data || [],
-      questions: questionsRes.data || [],
+      questions: [
+        ...(questionsRes.data || []),
+        ...(nclexQuestionsRes.data || []),
+      ],
       aiAvailable: Boolean(healthRes.data.aiQuestionGeneration),
       paymentsEnabled: Boolean(healthRes.data.paymentsEnabled),
       attempts: attemptsRes.data || [],
@@ -526,6 +532,7 @@ function App() {
       options: [...question.options],
       correctIndex: question.correctIndex,
       explanation: question.explanation,
+      examinationCategory: question.examinationCategory || 'prometric',
       category: question.category,
       studyTopic: question.studyTopic || '',
     })
@@ -543,11 +550,14 @@ function App() {
   }, [editingQuestionId, viewMode])
 
   const filteredQuestions = useMemo(() => {
+    const prometricQuestions = questions.filter(
+      (question) => (question.examinationCategory || 'prometric') === 'prometric',
+    );
     if (selectedCategory) {
-      return questions.filter((question) => getCategoryId(question.category || question.material) === selectedCategory)
+      return prometricQuestions.filter((question) => getCategoryId(question.category || question.material) === selectedCategory)
     }
-    if (selectedMaterial === 'all') return questions
-    return questions.filter((question) => question.material === selectedMaterial)
+    if (selectedMaterial === 'all') return prometricQuestions
+    return prometricQuestions.filter((question) => question.material === selectedMaterial)
   }, [questions, selectedCategory, selectedMaterial])
   const filteredAdminQuestions = useMemo(() => {
     const searchTerm = adminQuestionSearch.trim().toLowerCase()
@@ -566,13 +576,19 @@ function App() {
     })
   }, [questions, adminQuestionSearch])
   const prometricExamAvailability = useMemo(
-    () => getPrometricExamAvailability(questions, getCategoryId),
+    () => getPrometricExamAvailability(
+      questions.filter((question) => (question.examinationCategory || 'prometric') === 'prometric'),
+      getCategoryId,
+    ),
     [questions],
   )
   const prometricExamShortages = prometricExamAvailability.filter(
     (category) => category.available < category.questionCount,
   )
   const canStartPrometricExam = prometricExamShortages.length === 0
+  const nclexQuestionCount = questions.filter(
+    (question) => question.examinationCategory === 'nclex',
+  ).length
 
   const selectedAttempt = attempts.find((attempt) => attempt.id === selectedAttemptId)
   const examQuestions = exam?.questions || []
@@ -1056,7 +1072,7 @@ function App() {
   const navigationItems = [
     { id: 'dashboard', label: 'Dashboard', icon: 'home' },
     { id: 'practice', label: 'Practice questions', icon: 'target' },
-    { id: 'exam', label: PROMETRIC_EXAM_NAME, icon: 'clock' },
+    { id: 'mock-examinations', label: 'Mock Examinations', icon: 'clock' },
     { id: 'materials', label: 'Study materials', icon: 'book' },
     { id: 'history', label: 'Exam history', icon: 'chart' },
     { id: 'payments', label: 'Payment history', icon: 'chart' },
@@ -1078,6 +1094,8 @@ function App() {
   const pageTitles = {
     dashboard: 'Your learning dashboard',
     practice: 'Practice questions',
+    'mock-examinations': 'Mock Examinations',
+    nclex: 'NCLEX-RN',
     exam: PROMETRIC_EXAM_NAME,
     materials: 'Study materials',
     history: 'Exam history',
@@ -1214,7 +1232,7 @@ function App() {
           {navigationItems.map((item) => (
             <button
               key={item.id}
-              className={`sidebar-nav-item${viewMode === item.id ? ' active' : ''}`}
+              className={`sidebar-nav-item${viewMode === item.id || (item.id === 'mock-examinations' && (viewMode === 'exam' || viewMode === 'nclex')) ? ' active' : ''}`}
               onClick={() => handleViewModeChange(item.id)}
               aria-current={viewMode === item.id ? 'page' : undefined}
               title={sidebarCollapsed ? item.label : undefined}
@@ -1513,7 +1531,7 @@ function App() {
                 <section className="mock-exam-feature">
                   <div className="mock-exam-copy">
                     <p className="eyebrow">Your next milestone</p>
-                    <h3>UAE, Qatar &amp; Saudi Arabia<br className="desktop-break" /> Prometric Mock Exam</h3>
+                    <h3>Nurse Prometric CBT</h3>
                     <p>Build exam-day confidence with a full-length, timed nursing assessment and detailed results.</p>
                     <div className="mock-exam-facts">
                       <span><Icon name="book" size={17} /> 150 questions</span>
@@ -1527,7 +1545,7 @@ function App() {
                   </div>
                   <div className="mock-exam-action">
                     <strong className="mock-price-pill">From $6 <small>USD / test</small></strong>
-                    <button className="primary" onClick={() => handleViewModeChange('exam')}>
+                    <button className="primary" onClick={() => handleViewModeChange('mock-examinations')}>
                       Start timed exam <Icon name="arrow" size={18} />
                     </button>
                     <button className="mock-practice-link" onClick={() => handleViewModeChange('practice')}>
@@ -1657,7 +1675,7 @@ function App() {
                   <motion.div className="quick-access-grid" variants={staggerVariants} initial="hidden" animate="visible">
                     {[
                       { id: 'practice', title: 'Practice questions', detail: `${questions.length} available to explore`, icon: 'target', equipment: 'syringe', tone: 'blue' },
-                      { id: 'exam', title: PROMETRIC_EXAM_NAME, detail: 'Bundles from $9.99 USD', icon: 'clock', equipment: 'stopwatch', tone: 'amber' },
+                      { id: 'mock-examinations', title: 'Mock Examinations', detail: 'Prometric and NCLEX-RN pathways', icon: 'clock', equipment: 'stopwatch', tone: 'amber' },
                       { id: 'materials', title: 'Study materials', detail: `${materials.length} PDF${materials.length === 1 ? '' : 's'} in your library`, icon: 'book', equipment: 'book', tone: 'green' },
                       { id: 'history', title: 'Exam history', detail: `${attempts.length} saved attempt${attempts.length === 1 ? '' : 's'}`, icon: 'chart', equipment: 'clipboard', tone: 'coral' },
                     ].map((item) => (
@@ -1774,7 +1792,7 @@ function App() {
             </div>
             <section className="admin-card admin-payments">
               <div className="section-heading">
-                <div><p className="eyebrow muted">PAYMENTS</p><h3>Prometric exam sales</h3></div>
+                <div><p className="eyebrow muted">PAYMENTS</p><h3>Mock examination sales</h3></div>
               </div>
               <form className="payment-filters" onSubmit={handleAdminPaymentFilter}>
                 <label>From<input type="date" value={adminPaymentFilters.startDate} onChange={(event) => setAdminPaymentFilters((value) => ({ ...value, startDate: event.target.value }))} /></label>
@@ -1990,6 +2008,72 @@ function App() {
               )}
             </section>
           )
+        )}
+
+        {viewMode === 'mock-examinations' && (
+          <section className="mock-examinations-page">
+            <div className="mock-examinations-heading">
+              <p className="eyebrow muted">PROFESSIONAL EXAMINATION PATHWAYS</p>
+              <h3>Mock Examinations</h3>
+              <p>Choose your examination and prepare with structured practice questions, realistic mock tests, and performance tracking designed for your professional nursing goals.</p>
+            </div>
+            <div className="mock-examination-grid">
+              <article className="mock-examination-card prometric-card">
+                <div className="mock-examination-icon"><NursingEquipmentIcon name="stopwatch" size={58} /></div>
+                <p className="mock-examination-type">International Nursing Licensing</p>
+                <h4>Nurse Prometric CBT</h4>
+                <p>Prepare for international nursing licensing examinations with structured Computer-Based Testing practice for healthcare professionals seeking opportunities in the Gulf region.</p>
+                <div className="mock-examination-meta">
+                  <span>{questions.filter((question) => (question.examinationCategory || 'prometric') === 'prometric').length} questions available</span>
+                  <span>UAE · Qatar · Saudi Arabia</span>
+                </div>
+                <button className="primary" onClick={() => handleViewModeChange('exam')}>
+                  Explore Examination <Icon name="arrow" size={18} />
+                </button>
+              </article>
+              <article className="mock-examination-card nclex-card">
+                <div className="mock-examination-icon"><NursingEquipmentIcon name="clipboard" size={58} /></div>
+                <p className="mock-examination-type">Registered Nurse Licensure</p>
+                <h4>NCLEX-RN</h4>
+                <p>Prepare for the National Council Licensure Examination for Registered Nurses through practice questions, clinical judgment exercises, and realistic examination simulations.</p>
+                <div className="mock-examination-meta">
+                  <span>{nclexQuestionCount} questions available</span>
+                  <span>Independent question bank</span>
+                </div>
+                <button className="secondary" onClick={() => handleViewModeChange('nclex')}>
+                  Explore Examination <Icon name="arrow" size={18} />
+                </button>
+              </article>
+            </div>
+          </section>
+        )}
+
+        {viewMode === 'nclex' && (
+          <section className="nclex-page">
+            <div className="mock-examinations-heading">
+              <p className="eyebrow muted">NCLEX-RN EXAMINATION</p>
+              <h3>NCLEX-RN Preparation</h3>
+              <p>This independent NCLEX-RN environment keeps its question bank, sessions, progress, and history separate from Nurse Prometric CBT.</p>
+            </div>
+            <div className="nclex-category-grid">
+              {[
+                'Safe and Effective Care Environment',
+                'Health Promotion and Maintenance',
+                'Psychosocial Integrity',
+                'Physiological Integrity',
+                'Clinical Judgment and Next Generation NCLEX (NGN)',
+              ].map((category) => (
+                <article className="nclex-category-card" key={category}>
+                  <Icon name="shield" size={24} />
+                  <h4>{category}</h4>
+                  <p>{nclexQuestionCount ? 'Independent NCLEX-RN questions available.' : 'Questions have not been added to this section yet.'}</p>
+                </article>
+              ))}
+            </div>
+            {nclexQuestionCount === 0 && (
+              <div className="empty-state-card">No NCLEX-RN questions are available yet. Administrators can add them independently from Nurse Prometric CBT questions.</div>
+            )}
+          </section>
         )}
 
         {viewMode === 'exam' && !exam && (
@@ -2310,6 +2394,43 @@ function App() {
             </button>
           )}
           <form onSubmit={handleManualQuestionSubmit} className="manual-form">
+            <div className="inline-row">
+              <label>Examination category</label>
+              <select
+                value={manualForm.examinationCategory || 'prometric'}
+                onChange={(e) => setManualForm((prev) => ({
+                  ...prev,
+                  examinationCategory: e.target.value,
+                  category: null,
+                }))}
+              >
+                <option value="prometric">Nurse Prometric CBT</option>
+                <option value="nclex">NCLEX-RN</option>
+              </select>
+            </div>
+            {manualForm.examinationCategory === 'nclex' ? (
+              <select
+                value={manualForm.category || ''}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, category: e.target.value || null }))}
+              >
+                <option value="">Select NCLEX-RN subject category</option>
+                <option>Safe and Effective Care Environment</option>
+                <option>Health Promotion and Maintenance</option>
+                <option>Psychosocial Integrity</option>
+                <option>Physiological Integrity</option>
+                <option>Clinical Judgment and Next Generation NCLEX (NGN)</option>
+              </select>
+            ) : (
+              <select
+                value={manualForm.category || ''}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, category: e.target.value || null }))}
+              >
+                <option value="">Select Prometric subject category</option>
+                {learningCategories.map((category) => (
+                  <option key={category.id} value={category.title}>{category.title}</option>
+                ))}
+              </select>
+            )}
             <input
               type="text"
               placeholder="Study topic / material"
@@ -2366,10 +2487,10 @@ function App() {
           {[
             { id: 'dashboard', label: 'Home', icon: 'home' },
             { id: 'practice', label: 'Practice', icon: 'target' },
-            { id: 'exam', label: 'Mock exam', icon: 'clock' },
+            { id: 'mock-examinations', label: 'Mock exams', icon: 'clock' },
           ].map((item) => (
             <button
-              className={viewMode === item.id ? 'active' : ''}
+              className={viewMode === item.id || (item.id === 'mock-examinations' && (viewMode === 'exam' || viewMode === 'nclex')) ? 'active' : ''}
               key={item.id}
               onClick={() => handleViewModeChange(item.id)}
               aria-current={viewMode === item.id ? 'page' : undefined}

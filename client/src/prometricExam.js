@@ -1,4 +1,4 @@
-export const PROMETRIC_EXAM_NAME = 'UAE, Qatar, Saudi Arabia Prometric Mock Exam'
+export const PROMETRIC_EXAM_NAME = 'Nurse Prometric CBT'
 
 export const PROMETRIC_EXAM_BLUEPRINT = [
   { id: 'fundamentals', title: 'Nursing Fundamentals', questionCount: 30 },

@@ -18,6 +18,22 @@ const pool = new Pool(
 );
 
 const schema = `
+CREATE TABLE IF NOT EXISTS examination_categories (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  short_name TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO examination_categories (id, name, short_name)
+VALUES
+  ('prometric', 'Nurse Prometric CBT', 'Prometric'),
+  ('nclex', 'NCLEX-RN', 'NCLEX-RN')
+ON CONFLICT (id) DO UPDATE SET
+  name = EXCLUDED.name,
+  short_name = EXCLUDED.short_name;
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
@@ -143,10 +159,22 @@ ALTER TABLE exam_attempts
   ADD COLUMN IF NOT EXISTS exam_session_id TEXT REFERENCES exam_sessions(attempt_id) ON DELETE RESTRICT;
 ALTER TABLE questions ADD COLUMN IF NOT EXISTS category TEXT;
 ALTER TABLE questions ADD COLUMN IF NOT EXISTS study_topic TEXT;
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
 ALTER TABLE exam_sessions
   ADD COLUMN IF NOT EXISTS question_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE exam_sessions
   ADD COLUMN IF NOT EXISTS question_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE exam_sessions
+  ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE exam_attempts
+  ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE exam_payments
+  ADD COLUMN IF NOT EXISTS examination_category TEXT NOT NULL DEFAULT 'prometric';
+ALTER TABLE questions DROP CONSTRAINT IF EXISTS questions_examination_category_check;
+ALTER TABLE questions
+  ADD CONSTRAINT questions_examination_category_check
+  CHECK (examination_category IN ('prometric', 'nclex'))
+  NOT VALID;
 ALTER TABLE exam_sessions DROP CONSTRAINT IF EXISTS exam_sessions_payment_id_key;
 ALTER TABLE exam_credit_ledger
   DROP CONSTRAINT IF EXISTS exam_credit_ledger_payment_id_entry_type_key;
@@ -157,6 +185,8 @@ CREATE TABLE IF NOT EXISTS app_migrations (
 );
 
 CREATE INDEX IF NOT EXISTS questions_material_id_idx ON questions(material_id);
+CREATE INDEX IF NOT EXISTS questions_examination_category_idx
+  ON questions(examination_category, category);
 CREATE INDEX IF NOT EXISTS practice_question_responses_user_answered_idx
   ON practice_question_responses(user_id, answered_at DESC);
 CREATE INDEX IF NOT EXISTS exam_attempts_user_completed_idx ON exam_attempts(user_id, completed_at DESC);
