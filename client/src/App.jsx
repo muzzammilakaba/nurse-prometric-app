@@ -15,6 +15,8 @@ import { NurseAvatar } from './components/nursing-assets/NurseAvatars.tsx'
 import { NursingEquipmentIcon } from './components/nursing-assets/NursingEquipmentIcons.tsx'
 import { NurseNiaMascot } from './components/nursing-assets/NurseNiaMascot.tsx'
 import { LeadershipStar, MilestoneMascot, MochiCat, PipParrot, PulsePuppy } from './components/nursing-assets/StudyPets.tsx'
+import { DivisionEnvironment, DivisionHome } from './Ecosystem.jsx'
+import { getEcosystemRoute } from './ecosystem.js'
 import './App.css'
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api')
@@ -183,7 +185,22 @@ function App() {
   const [user, setUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [dataReady, setDataReady] = useState(false)
-  const [authMode, setAuthMode] = useState('login')
+  const [pathname, setPathname] = useState(() => window.location.pathname)
+  const pathnameRef = useRef(pathname)
+  const [resetToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token') || '')
+  const [divisionAccess, setDivisionAccess] = useState({ division: null, status: 'idle' })
+  const route = getEcosystemRoute(pathname)
+  const authMode = route.path === '/register' ? 'register'
+    : route.path === '/forgot-password' ? 'forgot'
+      : route.path === '/reset-password' ? 'reset' : 'login'
+  const navigate = useCallback((path, options = {}) => {
+    const search = options.preserveSearch ? window.location.search : ''
+    window.history[options.replace ? 'replaceState' : 'pushState'](null, '', `${path}${search}`)
+    if (pathnameRef.current !== path) setDivisionAccess({ division: null, status: 'idle' })
+    pathnameRef.current = path
+    setPathname(path)
+    window.scrollTo(0, 0)
+  }, [])
   const [authForm, setAuthForm] = useState({ displayName: '', email: '', password: '' })
   const [materials, setMaterials] = useState([])
   const [questions, setQuestions] = useState([])
@@ -400,7 +417,54 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!user) return undefined
+    const onPopState = () => {
+      if (pathnameRef.current === window.location.pathname) return
+      setDivisionAccess({ division: null, status: 'idle' })
+      pathnameRef.current = window.location.pathname
+      setPathname(window.location.pathname)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (window.location.pathname === '/reset-password' && window.location.hash) {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
+    }
+  }, [])
+
+  // Keep the address bar synchronized when the server resolves the session.
+  /* oxlint-disable react/set-state-in-effect */
+  useEffect(() => {
+    if (authLoading) return
+    const isPaymentReturn = new URLSearchParams(window.location.search).get('payment') === 'return'
+    if (!user && !['/login', '/register', '/forgot-password', '/reset-password'].includes(route.path)) {
+      navigate('/login', { replace: true, preserveSearch: isPaymentReturn })
+    } else if (user && isPaymentReturn && route.path !== '/education/dashboard') {
+      navigate('/education/dashboard', { replace: true, preserveSearch: true })
+    } else if (user && ['/', '/login', '/register', '/forgot-password'].includes(route.path)) {
+      navigate('/divisions', { replace: true })
+    }
+  }, [authLoading, navigate, route.path, user])
+  /* oxlint-enable react/set-state-in-effect */
+
+  useEffect(() => {
+    if (!user || !route.division) return undefined
+    let active = true
+    api.get(`/platform/divisions/${route.division}/access`)
+      .then(() => { if (active) setDivisionAccess({ division: route.division, status: 'allowed' }) })
+      .catch((error) => {
+        if (active) setDivisionAccess({
+          division: route.division,
+          status: error.response?.status === 403 ? 'denied' : 'error',
+        })
+      })
+    return () => { active = false }
+  }, [route.division, user])
+
+  useEffect(() => {
+    if (!user || route.division !== 'education' ||
+        divisionAccess.division !== 'education' || divisionAccess.status !== 'allowed') return undefined
     let active = true
     loadData()
       .then((data) => {
@@ -416,7 +480,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [loadData, updateData, user])
+  }, [divisionAccess, loadData, route.division, updateData, user])
 
   useEffect(() => {
     if (!user) return undefined
@@ -460,37 +524,71 @@ function App() {
   const handleAuthSubmit = async (event) => {
     event.preventDefault()
     try {
+      if (authMode === 'forgot') {
+        const { data } = await api.post('/auth/forgot-password', { email: authForm.email })
+        setStatusMessage(data.message)
+        setStatusTone('success')
+        return
+      }
+      if (authMode === 'reset') {
+        const { data } = await api.post('/auth/reset-password', { token: resetToken, password: authForm.password })
+        clearSessionData()
+        setAuthForm({ displayName: '', email: '', password: '' })
+        setStatusMessage(data.message)
+        setStatusTone('success')
+        navigate('/login', { replace: true })
+        return
+      }
       const endpoint = authMode === 'register' ? '/auth/register' : '/auth/login'
       const { data } = await api.post(endpoint, authForm)
       setUser(data.user)
       setAuthForm({ displayName: '', email: '', password: '' })
       setStatusMessage('')
+      navigate('/divisions', { replace: true, preserveSearch: true })
     } catch (error) {
-      setStatusMessage(error.response?.data?.message || 'Sign-in failed. Check the API server and try again.')
+      setStatusMessage(error.response?.data?.message || 'The request failed. Check the API server and try again.')
       setStatusTone('error')
     }
+  }
+
+  const clearSessionData = () => {
+    setUser(null)
+    setAttempts([])
+    setMaterials([])
+    setQuestions([])
+    setExaminationCatalog([])
+    setSelectedExamination(null)
+    setSelectedPathway(null)
+    setAdminStats(null)
+    setPaymentHistory([])
+    setExamPackages([])
+    setCreditWallet({ balance: 0, ledger: [] })
+    setAdminPayments({ payments: [], totalsByCurrency: [] })
+    setAiAvailable(false)
+    setPaymentsEnabled(false)
+    setDataReady(false)
+    setViewMode('dashboard')
+    setDivisionAccess({ division: null, status: 'idle' })
+    setSelectedCategory(null)
+    setSelectedMaterial('all')
+    setSelectedOptions({})
+    setPracticeUsage(EMPTY_PRACTICE_USAGE)
+    setPracticeAnsweredOn({})
+    setPracticeStudyDates([])
+    setExam(null)
+    setExamAnswers({})
+    setExamReviewFlags({})
+    setAttemptSaveStatus('idle')
+    setSelectedAttemptId(null)
+    processedPaystackReference.current = null
   }
 
   const handleLogout = async () => {
     try {
       await api.post('/auth/logout')
-      setUser(null)
-      setAttempts([])
-      setMaterials([])
-      setQuestions([])
-      setAdminStats(null)
-      setPaymentHistory([])
-      setAdminPayments({ payments: [], totalsByCurrency: [] })
-      setDataReady(false)
-      setSelectedCategory(null)
-      setSelectedMaterial('all')
-      setSelectedOptions({})
-      setPracticeUsage(EMPTY_PRACTICE_USAGE)
-      setPracticeAnsweredOn({})
-      setPracticeStudyDates([])
-      setExam(null)
-      setSelectedAttemptId(null)
-      setViewMode('practice')
+      clearSessionData()
+      setStatusMessage('')
+      navigate('/login', { replace: true })
     } catch (error) {
       setStatusMessage(error.response?.data?.message || 'Could not sign out.')
       setStatusTone('error')
@@ -1128,7 +1226,7 @@ function App() {
     return <main className="auth-loading">Checking your sign-in…</main>
   }
 
-  if (!user) {
+  if (!user || authMode === 'reset') {
     return (
       <main className="auth-shell">
         <div className="auth-layout-frame">
@@ -1136,20 +1234,20 @@ function App() {
             <div className="auth-brand-lockup">
               <span className="auth-brand-id">
                 <img className="brand-logo-image" src="/nigrum-logo.png" alt="" />
-                <span><strong>NIGRUM</strong><small>Nursing Prep</small></span>
+                <span><strong>NIGRUM</strong><small>One connected ecosystem</small></span>
               </span>
-              <span className="auth-study-pill"><Icon name="clock" size={17} /> Study at your pace</span>
+              <span className="auth-study-pill"><Icon name="shield" size={17} /> One secure account</span>
             </div>
             <div className="auth-brand-main">
               <div className="auth-brand-copy">
-                <span className="auth-promise">Care without borders</span>
-                <h1>Confident nurses.<br /><span>Stronger</span> futures.</h1>
-                <p>Master international nursing exams with bite-sized practice, trusted tools, and progress that moves with you.</p>
+                <span className="auth-promise">One ecosystem. More possibilities.</span>
+                <h1>Build your future.<br /><span>With Nigrum.</span></h1>
+                <p>One account connects you to learning, agriculture, and a growing ecosystem of opportunities.</p>
               </div>
             </div>
             <div className="auth-feature-list">
-              <div><Icon name="shield" size={19} /><span>Exam-focused learning tailored to global standards</span></div>
-              <div><Icon name="heart" size={19} /><span>Built around better, compassionate care</span></div>
+              <div><Icon name="shield" size={19} /><span>Your existing Nigrum Education account works here</span></div>
+              <div><Icon name="sparkle" size={19} /><span>Explore each division from one central home</span></div>
             </div>
             <DashikiMotif className="auth-dashiki-motif" />
             <DashikiDivider className="auth-dashiki-divider" />
@@ -1157,12 +1255,14 @@ function App() {
           <section className="auth-form-panel">
             <div className="auth-card">
               <div className="auth-welcome">
-                <p className="eyebrow muted">YOUR LEARNING SPACE</p>
-                <h2>{authMode === 'register' ? 'Create your account' : 'Welcome back!'}</h2>
+                <p className="eyebrow muted">YOUR NIGRUM ACCOUNT</p>
+                <h2>{authMode === 'register' ? 'Create your account' : authMode === 'forgot' ? 'Recover your account' : authMode === 'reset' ? 'Choose a new password' : 'Welcome back!'}</h2>
                 <p className="auth-description">
                   {authMode === 'register'
-                    ? 'Start building the confidence to take your next professional step.'
-                    : 'Sign in to practise questions, take timed exams, and keep moving forward.'}
+                    ? 'Create one account for the Nigrum ecosystem.'
+                    : authMode === 'forgot' ? 'Enter your account email to request a recovery link.'
+                      : authMode === 'reset' ? 'Choose a new password for your Nigrum account.'
+                        : 'Sign in to choose your Nigrum division.'}
                 </p>
               </div>
               {statusMessage && <div className={`status-banner ${statusTone}`}>{statusMessage}</div>}
@@ -1179,7 +1279,7 @@ function App() {
                     />
                   </label>
                 )}
-                <label>
+                {authMode !== 'reset' && <label>
                   <span className="auth-field-label">Email address</span>
                   <span className="auth-input-wrap">
                     <Icon name="mail" size={18} />
@@ -1187,19 +1287,19 @@ function App() {
                       type="email"
                       autoComplete="email"
                       required
-                      placeholder="nurse@example.com"
+                      placeholder="you@example.com"
                       value={authForm.email}
                       onChange={(event) => setAuthForm((previous) => ({ ...previous, email: event.target.value }))}
                     />
                   </span>
-                </label>
-                <label>
+                </label>}
+                {authMode !== 'forgot' && <label>
                   <span className="auth-field-label">Password</span>
                   <span className="auth-input-wrap">
                     <Icon name="lock" size={18} />
                     <input
                       type="password"
-                      autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                      autoComplete={authMode === 'register' || authMode === 'reset' ? 'new-password' : 'current-password'}
                       minLength={10}
                       maxLength={72}
                       required
@@ -1208,30 +1308,61 @@ function App() {
                       onChange={(event) => setAuthForm((previous) => ({ ...previous, password: event.target.value }))}
                     />
                   </span>
-                </label>
-                <button className="primary" type="submit">
-                  {authMode === 'register' ? 'Create account' : 'Sign in'}
+                </label>}
+                {authMode === 'reset' && !resetToken && <p role="alert">This recovery link is missing its token. Open the link from your email again.</p>}
+                <button className="primary" type="submit" disabled={authMode === 'reset' && !resetToken}>
+                  {authMode === 'register' ? 'Create account' : authMode === 'forgot' ? 'Send recovery link' : authMode === 'reset' ? 'Update password' : 'Sign in'}
                   <Icon name="arrow" size={18} />
                 </button>
               </form>
-              <div className="auth-divider"><span>NEW TO NIGRUM?</span></div>
+              {authMode === 'login' && <button className="auth-mode-toggle" type="button" onClick={() => { navigate('/forgot-password'); setStatusMessage('') }}>Forgot password?</button>}
+              <div className="auth-divider"><span>{authMode === 'login' ? 'NEW TO NIGRUM?' : 'YOUR NIGRUM ACCOUNT'}</span></div>
               <button
                 type="button"
                 className={`auth-mode-toggle auth-create-account${authMode === 'register' ? ' is-register' : ''}`}
                 onClick={() => {
-                  setAuthMode((mode) => mode === 'login' ? 'register' : 'login')
+                  navigate(authMode === 'login' ? '/register' : '/login')
                   setStatusMessage('')
                 }}
               >
-                {authMode === 'register' ? 'Already registered? Sign in' : 'Create a free account'}
-                {authMode === 'register' ? <Icon name="arrow" size={18} /> : <Icon name="sparkle" size={18} />}
+                {authMode === 'login' ? 'Create a free account' : 'Back to sign in'}
+                {authMode === 'login' ? <Icon name="sparkle" size={18} /> : <Icon name="arrow" size={18} />}
               </button>
-              <div className="auth-security-note"><Icon name="shield" size={17} /><p>Your account and learning progress stay private and secure.</p></div>
+              <div className="auth-security-note"><Icon name="shield" size={17} /><p>Your existing account and learning progress remain available.</p></div>
             </div>
           </section>
         </div>
       </main>
     )
+  }
+
+  if (route.path === '/divisions') {
+    return <DivisionHome user={user} navigate={navigate} logout={handleLogout} message={statusMessage} tone={statusTone} updateProfile={async (displayName) => {
+      const { data } = await api.put('/auth/profile', { displayName })
+      setUser(data.user)
+    }} />
+  }
+
+  if (route.notFound) {
+    return <main className="auth-loading"><div><p>This page could not be found.</p><button type="button" onClick={() => navigate('/divisions')}>Go to divisions</button></div></main>
+  }
+
+  if (!route.division || divisionAccess.division !== route.division || divisionAccess.status === 'loading') {
+    return <main className="auth-loading">Checking division access…</main>
+  }
+  if (divisionAccess.status !== 'allowed') {
+    return (
+      <main className="auth-loading">
+        <div role="alert">
+          <p>{divisionAccess.status === 'denied' ? 'Your account does not have access to this division.' : 'Division access could not be verified. Please try again.'}</p>
+          <button type="button" onClick={() => navigate('/divisions')}>Back to divisions</button>
+        </div>
+      </main>
+    )
+  }
+
+  if (route.division !== 'education') {
+    return <DivisionEnvironment key={route.division} divisionId={route.division} user={user} navigate={navigate} logout={handleLogout} api={api} message={statusMessage} tone={statusTone} />
   }
 
   return (
@@ -1244,9 +1375,13 @@ function App() {
           <span className="brand-logo-badge"><img className="brand-logo-image" src="/nigrum-logo.png" alt="" /></span>
           <div className="brand-copy">
             <strong>NIGRUM</strong>
-            <span>Nursing Prep</span>
+            <span>Education</span>
           </div>
         </div>
+
+        <button className="ecosystem-return" type="button" title="Nigrum divisions" onClick={() => { setMobileNavOpen(false); navigate('/divisions') }}>
+          <span aria-hidden="true">←</span><span className="ecosystem-return-label">Nigrum divisions</span>
+        </button>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
           <p className="sidebar-section-label">LEARNING</p>
@@ -1364,7 +1499,9 @@ function App() {
               <span aria-hidden="true">☰</span>
             </button>
             <div>
-              <p className="eyebrow muted">{viewMode === 'dashboard' ? 'YOUR LEARNING SPACE' : 'NIGRUM NURSING PREP'}</p>
+              <p className="eyebrow muted">
+                {viewMode === 'dashboard' ? 'YOUR LEARNING SPACE' : 'NIGRUM NURSING PREP'}
+              </p>
               <h2>
                 {viewMode === 'practice' && selectedCategory
                   ? learningCategories.find((category) => category.id === selectedCategory)?.title || pageTitles.practice

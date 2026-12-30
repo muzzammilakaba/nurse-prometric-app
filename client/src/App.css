@@ -215,6 +215,23 @@ p {
   font-size: 12px;
 }
 
+.ecosystem-return {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: #f8d66c;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: left;
+}
+
+.sidebar-is-collapsed .ecosystem-return-label {
+  display: none;
+}
+
 .sidebar-nav {
   display: flex;
   flex-direction: column;
@@ -2831,6 +2848,10 @@ button.answer-option:hover:not(:disabled) {
   .sidebar-is-collapsed .brand-copy,
   .sidebar-is-collapsed .sidebar-user-copy {
     display: flex;
+  }
+
+  .sidebar-is-collapsed .ecosystem-return-label {
+    display: inline;
   }
 
   .sidebar-is-collapsed .sidebar-section-label,

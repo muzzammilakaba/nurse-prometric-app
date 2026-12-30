@@ -1,6 +1,43 @@
 # NIGRUM
 
-A full-stack exam prep application for nursing candidates. Learners can register, study objective questions, take timed exams, and review saved attempts. Administrators manage PDF materials and the question bank.
+A shared Nigrum account opens a division-selection homepage. Nigrum Education
+provides nursing exam preparation, including practice questions, timed exams,
+and administrator-managed materials and questions.
+
+## Division development status
+
+The local development version includes a division homepage at `/divisions` and
+separate dashboard URLs for Education, Agriculture, Recruitment, Housing, and
+Stores. Existing Education users sign in with their existing accounts.
+Agriculture supports buyer/supplier profile review, commodity listings,
+procurement requests, supplier bids, eligibility matching, order-status and
+user-entered shipment tracking, supplier-submitted commodity passports, and
+administrator-recorded quality/compliance evidence references. Recruitment
+supports candidate and employer profiles, verified job listings, applications,
+an employer-managed pipeline, and interview scheduling. Housing supports
+verified owner/agent profiles, property listings and passports, seeker inquiries,
+assessment evidence records, and owner-managed inquiry responses. Stores
+supports vendor and customer profiles, administrator vendor review, product
+catalogues, inventory adjustments, customer orders, and vendor fulfilment
+tracking. Store order placement is not payment: payment processing and vendor
+settlement are not connected.
+Source-approval submissions and OpenLeads campaigns are also disabled until
+their governance and authorization workflows are complete.
+
+Division access and Education APIs are checked on the server. Education requires
+an active Education membership; Agriculture browse access is available to signed-in
+users unless their Agriculture membership is inactive, while listings, RFQs, bids,
+inventory, and orders are constrained by ownership and active buyer/supplier roles.
+Buyer and supplier profiles must be administrator-verified before publishing RFQs,
+listings, bids, or inventory records. Seller-entered prices and shipment events are
+not independent market or carrier data. Inventory assessments store administrator-
+recorded evidence references; they do not issue quality or export certificates.
+External price feeds, buyer intelligence, and carrier integrations are not connected.
+Division administration remains separately restricted.
+
+Before deploying schema changes, back up and verify the **production** Render
+database separately from any local database. A local question-bank export does
+not back up the questions stored on Render.
 
 ## Stack
 
@@ -33,6 +70,10 @@ A full-stack exam prep application for nursing candidates. Learners can register
 - Admin-only material upload, rename, deletion from the PDF list, and question-bank management
 - Admin analytics for accounts, materials, questions, exam attempts, and average score
 - Expandable structure for more materials and exam topics
+- Agriculture business profiles with administrator verification, published commodity listings, buyer procurement requests, supplier bids, evidence-based eligibility matching, purchase-order and shipment-status tracking, supplier-submitted inventory passports, and recorded assessment evidence references
+- Recruitment candidate profiles, employer verification, job drafts and publishing, applications, employer-owned applicant pipelines, candidate withdrawal, and interview scheduling
+- Housing owner/agent verification, private-address-aware property listings, verified property passports, seeker inquiries, provider responses, and recorded inspection/ownership evidence references
+- Stores vendor review, product catalogues, inventory adjustments, customer orders, and fulfilment status tracking; payments and settlement are not connected
 
 ## UI component workflow
 
@@ -84,6 +125,14 @@ Open the new `.env` file in VS Code. In it:
   ```
 
 - Replace `ADMIN_EMAIL` and `ADMIN_PASSWORD` with the email and a unique password you will use to sign into the app's administrator account. The admin password must be 12 to 72 characters.
+- To enable password recovery, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
+  `SMTP_PASSWORD`, and `PASSWORD_RESET_FROM` for an SMTP provider, and set
+  `CLIENT_ORIGIN` to the exact public application origin. Port 465 uses TLS;
+  other ports require STARTTLS. Production recovery requires an HTTPS origin.
+  Until configured, recovery requests report that the service is unavailable.
+  Recovery links expire after 30 minutes, are single-use, and revoke existing
+  sessions. The request limiter is in-process; use a shared rate-limit store
+  before running multiple server instances.
 - To enable AI question generation, replace `GEMINI_API_KEY` with your own Gemini API key. You can leave it unchanged if you are not setting up AI yet.
 - To enable exam purchases in development, add your own Paystack **test-mode** public key (`pk_test_...`) and secret key (`sk_test_...`) to `PAYSTACK_PUBLIC_KEY` and `PAYSTACK_SECRET_KEY`. Set `PAYSTACK_WEBHOOK_SECRET` to the same value as `PAYSTACK_SECRET_KEY`; Paystack signs webhook events with the API secret key. Keep all keys in `.env`, never in frontend code.
 - For a production deployment, set `NODE_ENV=production`, use matching Paystack live keys, set `CLIENT_ORIGIN` to the application's public HTTPS origin, and set all three Paystack variables on the backend. The payment endpoints remain disabled if the production origin or key mode is invalid.

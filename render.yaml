@@ -33,6 +33,8 @@ services:
         sync: false
       - key: PAYSTACK_WEBHOOK_SECRET
         sync: false
+      - key: OPENLEADS_SERVICE_TOKEN
+        sync: false
 
 databases:
   - name: nigrum-db

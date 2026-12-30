@@ -182,6 +182,13 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS materials (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -334,12 +341,867 @@ CREATE TABLE IF NOT EXISTS app_migrations (
   applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS nigrum_divisions (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO nigrum_divisions (id, slug, name)
+VALUES
+  ('education', 'education', 'Nigrum Education'),
+  ('agriculture', 'agriculture', 'Nigrum Agriculture'),
+  ('recruitment', 'recruitment', 'Nigrum Recruitment'),
+  ('housing', 'housing', 'Nigrum Housing'),
+  ('stores', 'stores', 'Nigrum Stores')
+ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name;
+
+CREATE TABLE IF NOT EXISTS nigrum_division_roles (
+  id TEXT PRIMARY KEY,
+  division_id TEXT NOT NULL REFERENCES nigrum_divisions(id) ON DELETE CASCADE,
+  role_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (division_id, role_key)
+);
+
+CREATE TABLE IF NOT EXISTS nigrum_user_division_memberships (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  division_id TEXT NOT NULL REFERENCES nigrum_divisions(id) ON DELETE CASCADE,
+  role_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'suspended', 'revoked')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, division_id, role_key)
+);
+
+CREATE TABLE IF NOT EXISTS nigrum_governance_decisions (
+  id TEXT PRIMARY KEY,
+  register_type TEXT NOT NULL,
+  entity_id TEXT,
+  change_type TEXT NOT NULL,
+  previous_decision_id TEXT REFERENCES nigrum_governance_decisions(id) ON DELETE RESTRICT,
+  proposed_value JSONB NOT NULL DEFAULT '{}'::jsonb,
+  reason TEXT NOT NULL DEFAULT '',
+  evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+  requesting_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reviewing_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  approving_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL
+    CHECK (status IN (
+      'draft', 'submitted', 'under_review', 'challenged', 'awaiting_evidence',
+      'approved', 'rejected', 'active', 'suspended', 'expired', 'superseded',
+      'revoked', 'archived'
+    )),
+  effective_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS nigrum_governance_exceptions (
+  id TEXT PRIMARY KEY,
+  policy_or_control TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  business_justification TEXT NOT NULL,
+  risk_assessment JSONB NOT NULL DEFAULT '{}'::jsonb,
+  compensating_controls JSONB NOT NULL DEFAULT '[]'::jsonb,
+  requesting_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  approving_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL
+    CHECK (status IN ('draft', 'active', 'expired', 'revoked', 'closed')),
+  effective_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS nigrum_audit_events (
+  id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  division_id TEXT REFERENCES nigrum_divisions(id) ON DELETE SET NULL,
+  entity_type TEXT,
+  entity_id TEXT,
+  action TEXT NOT NULL,
+  reason TEXT,
+  evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS nigrum_source_approvals (
+  id TEXT PRIMARY KEY,
+  source_name TEXT NOT NULL,
+  provider TEXT,
+  division_id TEXT NOT NULL REFERENCES nigrum_divisions(id) ON DELETE RESTRICT,
+  business_purpose TEXT NOT NULL,
+  documentation_url TEXT,
+  evidence_url TEXT,
+  evidence_title TEXT,
+  evidence_version TEXT,
+  evidence_effective_at TIMESTAMPTZ,
+  evidence_retrieved_at TIMESTAMPTZ,
+  reviewer_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  approving_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  decision TEXT NOT NULL
+    CHECK (decision IN ('approved', 'approved_with_restrictions', 'rejected')),
+  permitted_uses JSONB NOT NULL DEFAULT '[]'::jsonb,
+  prohibited_uses JSONB NOT NULL DEFAULT '[]'::jsonb,
+  restrictions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL
+    CHECK (status IN (
+      'draft', 'under_technical_review', 'under_legal_review', 'approved',
+      'approved_with_restrictions', 'expiring_soon', 'expired', 'suspended',
+      'rejected', 'retired'
+    )),
+  effective_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  next_review_at TIMESTAMPTZ,
+  reconsideration_decision_id TEXT REFERENCES nigrum_governance_decisions(id) ON DELETE RESTRICT,
+  rationale TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE nigrum_source_approvals
+  DROP CONSTRAINT IF EXISTS nigrum_source_approvals_decision_check;
+ALTER TABLE nigrum_source_approvals
+  ADD CONSTRAINT nigrum_source_approvals_decision_check
+  CHECK (decision IN ('pending_review', 'approved', 'approved_with_restrictions', 'rejected'));
+
+CREATE TABLE IF NOT EXISTS ai_jobs (
+  id TEXT PRIMARY KEY,
+  function_name TEXT NOT NULL,
+  division_id TEXT REFERENCES nigrum_divisions(id) ON DELETE RESTRICT,
+  requested_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  model TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled', 'blocked')),
+  input_hash TEXT,
+  output JSONB,
+  error_message TEXT,
+  token_usage JSONB NOT NULL DEFAULT '{}'::jsonb,
+  cost_minor INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS ai_prompt_versions (
+  id TEXT PRIMARY KEY,
+  function_name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  model TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (function_name, version)
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id TEXT PRIMARY KEY,
+  ai_job_id TEXT NOT NULL REFERENCES ai_jobs(id) ON DELETE CASCADE,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_minor INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_lead_sources (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  documentation_url TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_lead_evidence (
+  id TEXT PRIMARY KEY,
+  lead_type TEXT NOT NULL
+    CHECK (lead_type IN ('discovered_company', 'public_contact', 'pattern_email', 'verified_email', 'confirmed_buyer')),
+  company_name TEXT,
+  contact_name TEXT,
+  contact_position TEXT,
+  source_url TEXT,
+  source_type TEXT,
+  evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+  data_collection_method TEXT,
+  permitted_purpose TEXT,
+  restriction_summary TEXT,
+  confidence NUMERIC(5,2),
+  verification_status TEXT NOT NULL DEFAULT 'unverified'
+    CHECK (verification_status IN ('unverified', 'publicly_found', 'independently_verified', 'rejected')),
+  discovered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_verified_at TIMESTAMPTZ,
+  retention_until TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_lead_suppressions (
+  id TEXT PRIMARY KEY,
+  subject_type TEXT NOT NULL
+    CHECK (subject_type IN ('company', 'contact', 'email')),
+  subject_value TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  requested_by TEXT,
+  suppressed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ,
+  UNIQUE (subject_type, subject_value)
+);
+
+CREATE TABLE IF NOT EXISTS ag_lead_discovery_runs (
+  id TEXT PRIMARY KEY,
+  source_id TEXT REFERENCES ag_lead_sources(id) ON DELETE RESTRICT,
+  campaign_name TEXT NOT NULL,
+  parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft', 'approved', 'running', 'completed', 'failed', 'suspended')),
+  max_records INTEGER NOT NULL DEFAULT 100,
+  started_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO nigrum_source_approvals
+  (id, source_name, provider, division_id, business_purpose, documentation_url,
+   decision, status, permitted_uses, prohibited_uses, restrictions, rationale)
+VALUES
+  ('source-openleads', 'OpenLeads', 'OpenLeads', 'agriculture',
+   'Internal buyer and employer discovery', NULL, 'pending_review',
+   'under_technical_review', '["internal_lead_discovery"]'::jsonb,
+   '["automated_outreach","public_dependency"]'::jsonb,
+   '{}'::jsonb, 'Repository, licence and integration method must be reviewed before production use.'),
+  ('source-gemini', 'Google Gemini API', 'Google', 'agriculture',
+   'Structured business and procurement intelligence', 'https://ai.google.dev/gemini-api/docs',
+   'pending_review', 'under_technical_review', '["ai_processing"]'::jsonb,
+   '["direct_verified_fact_generation","contract_or_payment_approval"]'::jsonb,
+   '{}'::jsonb, 'Model availability and current pricing/terms require current review.'),
+  ('source-un-comtrade', 'UN Comtrade', 'United Nations', 'agriculture',
+   'International trade statistics', 'https://comtradeapi.un.org/', 'pending_review',
+   'under_legal_review', '["internal_analytics"]'::jsonb,
+   '["redistribution_without_review"]'::jsonb,
+   '{}'::jsonb, 'Commercial-use terms and quotas require legal and technical validation.'),
+  ('source-faostat', 'FAOSTAT', 'FAO', 'agriculture',
+   'Agricultural production statistics', 'https://www.fao.org/faostat/',
+   'pending_review', 'under_legal_review', '["internal_analytics"]'::jsonb,
+   '["redistribution_without_attribution"]'::jsonb,
+   '{}'::jsonb, 'Licence and attribution requirements require review.'),
+  ('source-world-bank', 'World Bank Commodity Markets', 'World Bank', 'agriculture',
+   'Commodity benchmark prices', 'https://www.worldbank.org/en/research/commodity-markets',
+   'pending_review', 'under_legal_review', '["internal_analytics"]'::jsonb,
+   '["guaranteed_transaction_price"]'::jsonb,
+   '{}'::jsonb, 'Source terms and benchmark limitations require review.'),
+  ('source-copernicus', 'Copernicus Data Space', 'European Union', 'agriculture',
+   'Satellite and environmental observations', 'https://dataspace.copernicus.eu/',
+   'pending_review', 'under_technical_review', '["environmental_observations"]'::jsonb,
+   '["stock_quality_or_land_ownership_verification"]'::jsonb,
+   '{}'::jsonb, 'Authentication, quota and processing cost require technical review.'),
+  ('source-nasa-power', 'NASA POWER', 'NASA', 'agriculture',
+   'Climate and environmental observations', 'https://power.larc.nasa.gov/',
+   'pending_review', 'under_technical_review', '["environmental_observations"]'::jsonb,
+   '["standalone_weather_verification"]'::jsonb,
+   '{}'::jsonb, 'Terms and API reliability require review.'),
+  ('source-openstreetmap', 'OpenStreetMap', 'OpenStreetMap Foundation', 'agriculture',
+   'Supplier and logistics geographic data', 'https://www.openstreetmap.org/copyright',
+   'pending_review', 'under_legal_review', '["geographic_data"]'::jsonb,
+   '["unattributed_production_use"]'::jsonb,
+   '{}'::jsonb, 'ODbL attribution and public endpoint usage policies require review.')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO ag_lead_sources (id, name, source_type, documentation_url, active)
+VALUES ('openleads', 'OpenLeads', 'internal_discovery', NULL, FALSE)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ag_commodity_categories (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  parent_id TEXT REFERENCES ag_commodity_categories(id) ON DELETE SET NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_commodities (
+  id TEXT PRIMARY KEY,
+  category_id TEXT NOT NULL REFERENCES ag_commodity_categories(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  hs_code TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_suppliers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  business_name TEXT NOT NULL,
+  supplier_category TEXT NOT NULL,
+  registration_number TEXT,
+  country_code TEXT NOT NULL DEFAULT 'NG',
+  state_name TEXT,
+  lga_name TEXT,
+  export_experience BOOLEAN NOT NULL DEFAULT FALSE,
+  verification_status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (verification_status IN ('submitted', 'under_review', 'verified', 'rejected', 'suspended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_supplier_locations (
+  id TEXT PRIMARY KEY,
+  supplier_id TEXT NOT NULL REFERENCES ag_suppliers(id) ON DELETE CASCADE,
+  location_type TEXT NOT NULL
+    CHECK (location_type IN ('production', 'warehouse', 'collection')),
+  name TEXT NOT NULL,
+  state_name TEXT,
+  lga_name TEXT,
+  address TEXT,
+  latitude NUMERIC(9,6),
+  longitude NUMERIC(9,6),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_buyers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  company_name TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  business_registration TEXT,
+  industry TEXT,
+  website TEXT,
+  public_description TEXT NOT NULL DEFAULT '',
+  verification_status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (verification_status IN ('submitted', 'under_review', 'verified', 'rejected', 'suspended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_buyer_contacts (
+  id TEXT PRIMARY KEY,
+  buyer_id TEXT NOT NULL REFERENCES ag_buyers(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  position TEXT,
+  email TEXT,
+  phone TEXT,
+  primary_contact BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_product_listings (
+  id TEXT PRIMARY KEY,
+  supplier_id TEXT NOT NULL REFERENCES ag_suppliers(id) ON DELETE CASCADE,
+  commodity_id TEXT NOT NULL REFERENCES ag_commodities(id) ON DELETE RESTRICT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  grade TEXT,
+  available_quantity NUMERIC(18,3),
+  quantity_unit TEXT,
+  minimum_order_quantity NUMERIC(18,3),
+  indicative_price NUMERIC(18,2),
+  price_currency TEXT,
+  origin_location TEXT,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft', 'published', 'suspended', 'archived')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_inventory_batches (
+  id TEXT PRIMARY KEY,
+  listing_id TEXT REFERENCES ag_product_listings(id) ON DELETE SET NULL,
+  supplier_id TEXT NOT NULL REFERENCES ag_suppliers(id) ON DELETE CASCADE,
+  commodity_id TEXT NOT NULL REFERENCES ag_commodities(id) ON DELETE RESTRICT,
+  passport_code TEXT NOT NULL UNIQUE,
+  quantity NUMERIC(18,3) NOT NULL,
+  quantity_unit TEXT NOT NULL,
+  origin_location TEXT,
+  collection_date DATE,
+  specifications JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'unverified'
+    CHECK (status IN ('unverified', 'submitted', 'physically_inspected', 'laboratory_tested', 'export_reviewed', 'suspended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_rfq (
+  id TEXT PRIMARY KEY,
+  buyer_id TEXT NOT NULL REFERENCES ag_buyers(id) ON DELETE RESTRICT,
+  commodity_id TEXT NOT NULL REFERENCES ag_commodities(id) ON DELETE RESTRICT,
+  title TEXT NOT NULL,
+  quantity NUMERIC(18,3) NOT NULL,
+  quantity_unit TEXT NOT NULL,
+  grade TEXT,
+  specifications JSONB NOT NULL DEFAULT '{}'::jsonb,
+  delivery_location TEXT,
+  delivery_deadline DATE,
+  incoterm TEXT,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN (
+      'draft', 'under_review', 'published', 'closed', 'cancelled',
+      'supplier_selected', 'purchase_order_created'
+    )),
+  published_at TIMESTAMPTZ,
+  closed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_rfq_requirements (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES ag_rfq(id) ON DELETE CASCADE,
+  requirement_type TEXT NOT NULL,
+  requirement_value TEXT NOT NULL,
+  mandatory BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_supplier_bids (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES ag_rfq(id) ON DELETE CASCADE,
+  supplier_id TEXT NOT NULL REFERENCES ag_suppliers(id) ON DELETE CASCADE,
+  quantity NUMERIC(18,3) NOT NULL,
+  quantity_unit TEXT NOT NULL,
+  unit_price NUMERIC(18,2),
+  price_currency TEXT,
+  delivery_days INTEGER,
+  terms JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (status IN ('draft', 'submitted', 'withdrawn', 'clarification', 'rejected', 'accepted')),
+  submitted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (rfq_id, supplier_id)
+);
+
+CREATE TABLE IF NOT EXISTS ag_supplier_matches (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES ag_rfq(id) ON DELETE CASCADE,
+  supplier_id TEXT NOT NULL REFERENCES ag_suppliers(id) ON DELETE CASCADE,
+  eligible BOOLEAN NOT NULL DEFAULT FALSE,
+  score NUMERIC(5,2),
+  score_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+  hard_gate_failures JSONB NOT NULL DEFAULT '[]'::jsonb,
+  explanation TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (rfq_id, supplier_id)
+);
+
+CREATE TABLE IF NOT EXISTS ag_trade_orders (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES ag_rfq(id) ON DELETE RESTRICT,
+  buyer_id TEXT NOT NULL REFERENCES ag_buyers(id) ON DELETE RESTRICT,
+  supplier_id TEXT NOT NULL REFERENCES ag_suppliers(id) ON DELETE RESTRICT,
+  bid_id TEXT NOT NULL UNIQUE REFERENCES ag_supplier_bids(id) ON DELETE RESTRICT,
+  quantity NUMERIC(18,3) NOT NULL,
+  quantity_unit TEXT NOT NULL,
+  unit_price NUMERIC(18,2),
+  price_currency TEXT,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN (
+      'draft', 'buyer_approved', 'supplier_accepted', 'cancelled',
+      'in_fulfilment', 'delivered', 'disputed', 'completed'
+    )),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_inventory_assessments (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL REFERENCES ag_inventory_batches(id) ON DELETE CASCADE,
+  assessment_type TEXT NOT NULL
+    CHECK (assessment_type IN ('quality_inspection', 'export_compliance')),
+  status TEXT NOT NULL
+    CHECK (status IN ('evidence_recorded', 'needs_follow_up', 'issue_found')),
+  provider_name TEXT NOT NULL,
+  reference_number TEXT,
+  evidence_url TEXT,
+  findings TEXT NOT NULL DEFAULT '',
+  reviewed_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_trade_shipments (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL UNIQUE REFERENCES ag_trade_orders(id) ON DELETE CASCADE,
+  carrier_name TEXT,
+  tracking_reference TEXT,
+  origin_location TEXT,
+  destination_location TEXT,
+  estimated_delivery DATE,
+  status TEXT NOT NULL DEFAULT 'planned'
+    CHECK (status IN ('planned', 'dispatched', 'in_transit', 'delivered', 'exception', 'cancelled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ag_shipment_events (
+  id TEXT PRIMARY KEY,
+  shipment_id TEXT NOT NULL REFERENCES ag_trade_shipments(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL,
+  location TEXT,
+  details TEXT NOT NULL DEFAULT '',
+  recorded_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_employers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  company_name TEXT NOT NULL,
+  industry TEXT NOT NULL DEFAULT '',
+  country_code TEXT NOT NULL,
+  website TEXT,
+  description TEXT NOT NULL DEFAULT '',
+  verification_status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (verification_status IN ('submitted', 'under_review', 'verified', 'rejected', 'suspended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_candidates (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  professional_summary TEXT NOT NULL DEFAULT '',
+  skills JSONB NOT NULL DEFAULT '[]'::jsonb,
+  country_code TEXT,
+  location TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_jobs (
+  id TEXT PRIMARY KEY,
+  employer_id TEXT NOT NULL REFERENCES recruitment_employers(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  country_code TEXT NOT NULL,
+  employment_type TEXT NOT NULL
+    CHECK (employment_type IN ('full_time', 'part_time', 'contract', 'temporary', 'internship')),
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft', 'published', 'closed', 'archived')),
+  published_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_applications (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES recruitment_jobs(id) ON DELETE CASCADE,
+  candidate_id TEXT NOT NULL REFERENCES recruitment_candidates(id) ON DELETE CASCADE,
+  cover_letter TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (status IN ('submitted', 'shortlisted', 'interview', 'offered', 'rejected', 'withdrawn')),
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (job_id, candidate_id)
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_interviews (
+  id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL REFERENCES recruitment_applications(id) ON DELETE CASCADE,
+  scheduled_at TIMESTAMPTZ NOT NULL,
+  meeting_url TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'scheduled'
+    CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+  scheduled_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS housing_providers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  provider_type TEXT NOT NULL CHECK (provider_type IN ('owner', 'agent')),
+  display_name TEXT NOT NULL,
+  agency_name TEXT,
+  country_code TEXT NOT NULL,
+  verification_status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (verification_status IN ('submitted', 'under_review', 'verified', 'rejected', 'suspended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS housing_seekers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL,
+  country_code TEXT,
+  preferred_location TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS housing_properties (
+  id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL REFERENCES housing_providers(id) ON DELETE CASCADE,
+  passport_code TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  property_type TEXT NOT NULL,
+  listing_type TEXT NOT NULL CHECK (listing_type IN ('rent', 'sale')),
+  country_code TEXT NOT NULL,
+  city TEXT NOT NULL,
+  neighborhood TEXT,
+  private_address TEXT,
+  price NUMERIC(18,2),
+  price_currency TEXT,
+  bedrooms INTEGER,
+  bathrooms INTEGER,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft', 'published', 'closed', 'archived')),
+  verification_status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (verification_status IN ('submitted', 'under_review', 'verified', 'rejected', 'suspended')),
+  verification_reference TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS housing_inquiries (
+  id TEXT PRIMARY KEY,
+  property_id TEXT NOT NULL REFERENCES housing_properties(id) ON DELETE CASCADE,
+  seeker_id TEXT NOT NULL REFERENCES housing_seekers(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (status IN ('submitted', 'responded', 'closed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS housing_property_assessments (
+  id TEXT PRIMARY KEY,
+  property_id TEXT NOT NULL REFERENCES housing_properties(id) ON DELETE CASCADE,
+  assessment_type TEXT NOT NULL CHECK (assessment_type IN ('inspection', 'ownership_evidence')),
+  status TEXT NOT NULL CHECK (status IN ('evidence_recorded', 'needs_follow_up', 'issue_found')),
+  provider_name TEXT NOT NULL,
+  reference_number TEXT,
+  evidence_url TEXT,
+  findings TEXT NOT NULL DEFAULT '',
+  reviewed_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS store_vendors (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  business_name TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  website TEXT,
+  description TEXT NOT NULL DEFAULT '',
+  verification_status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (verification_status IN ('submitted', 'under_review', 'verified', 'rejected', 'suspended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS store_customers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS store_products (
+  id TEXT PRIMARY KEY,
+  vendor_id TEXT NOT NULL REFERENCES store_vendors(id) ON DELETE CASCADE,
+  sku TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL,
+  price NUMERIC(18,2) NOT NULL CHECK (price >= 0),
+  currency TEXT NOT NULL,
+  inventory_quantity INTEGER NOT NULL DEFAULT 0 CHECK (inventory_quantity >= 0),
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft', 'published', 'archived')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (vendor_id, sku)
+);
+
+CREATE TABLE IF NOT EXISTS store_orders (
+  id TEXT PRIMARY KEY,
+  order_number TEXT NOT NULL UNIQUE,
+  customer_id TEXT NOT NULL REFERENCES store_customers(id) ON DELETE RESTRICT,
+  vendor_id TEXT NOT NULL REFERENCES store_vendors(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'placed'
+    CHECK (status IN ('placed', 'confirmed', 'processing', 'dispatched', 'delivered', 'cancelled')),
+  currency TEXT NOT NULL,
+  total_minor BIGINT NOT NULL CHECK (total_minor >= 0),
+  delivery_address TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS store_order_items (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES store_orders(id) ON DELETE CASCADE,
+  product_id TEXT REFERENCES store_products(id) ON DELETE SET NULL,
+  product_title TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  unit_price NUMERIC(18,2) NOT NULL CHECK (unit_price >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS store_inventory_events (
+  id TEXT PRIMARY KEY,
+  vendor_id TEXT NOT NULL REFERENCES store_vendors(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES store_products(id) ON DELETE CASCADE,
+  change_quantity INTEGER NOT NULL,
+  quantity_after INTEGER NOT NULL CHECK (quantity_after >= 0),
+  reason TEXT NOT NULL,
+  recorded_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS store_order_events (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES store_orders(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL,
+  location TEXT,
+  details TEXT NOT NULL DEFAULT '',
+  recorded_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO ag_commodity_categories (id, name, slug)
+VALUES
+  ('agriculture-crops', 'Agricultural Commodities', 'agricultural-commodities'),
+  ('textile-materials', 'Textile Materials', 'textile-materials'),
+  ('leather-materials', 'Leather', 'leather'),
+  ('oils-ingredients', 'Oils and Industrial Ingredients', 'oils-industrial-ingredients'),
+  ('timber-products', 'Timber', 'timber')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, slug = EXCLUDED.slug;
+
+INSERT INTO ag_commodities (id, category_id, name, slug)
+VALUES
+  ('commodity-cocoa', 'agriculture-crops', 'Cocoa', 'cocoa'),
+  ('commodity-sesame', 'agriculture-crops', 'Sesame', 'sesame'),
+  ('commodity-cashew', 'agriculture-crops', 'Cashew', 'cashew'),
+  ('commodity-ginger', 'agriculture-crops', 'Ginger', 'ginger'),
+  ('commodity-maize', 'agriculture-crops', 'Maize', 'maize'),
+  ('commodity-rice', 'agriculture-crops', 'Rice', 'rice'),
+  ('commodity-soybeans', 'agriculture-crops', 'Soybeans', 'soybeans'),
+  ('commodity-shea-nuts', 'agriculture-crops', 'Shea Nuts', 'shea-nuts'),
+  ('commodity-cotton', 'textile-materials', 'Raw Cotton', 'raw-cotton'),
+  ('commodity-cotton-lint', 'textile-materials', 'Cotton Lint', 'cotton-lint'),
+  ('commodity-natural-fibres', 'textile-materials', 'Natural Fibres', 'natural-fibres'),
+  ('commodity-hides', 'leather-materials', 'Raw Hides', 'raw-hides'),
+  ('commodity-skins', 'leather-materials', 'Skins', 'skins'),
+  ('commodity-leather', 'leather-materials', 'Semi-Processed Leather', 'semi-processed-leather'),
+  ('commodity-cpo', 'oils-ingredients', 'Crude Palm Oil', 'crude-palm-oil'),
+  ('commodity-pko', 'oils-ingredients', 'Palm Kernel Oil', 'palm-kernel-oil'),
+  ('commodity-shea-butter', 'oils-ingredients', 'Shea Butter', 'shea-butter'),
+  ('commodity-timber', 'timber-products', 'Legally Sourced Timber', 'legally-sourced-timber'),
+  ('commodity-sawn-wood', 'timber-products', 'Sawn Wood', 'sawn-wood')
+ON CONFLICT (id) DO UPDATE SET
+  category_id = EXCLUDED.category_id,
+  name = EXCLUDED.name,
+  slug = EXCLUDED.slug;
+
+INSERT INTO nigrum_division_roles (id, division_id, role_key, name)
+VALUES
+  ('education-student', 'education', 'student', 'Student'),
+  ('education-instructor', 'education', 'instructor', 'Instructor'),
+  ('education-division-admin', 'education', 'division_admin', 'Division Administrator'),
+  ('agriculture-supplier', 'agriculture', 'supplier', 'Supplier'),
+  ('agriculture-buyer', 'agriculture', 'buyer', 'Buyer'),
+  ('agriculture-division-admin', 'agriculture', 'division_admin', 'Division Administrator'),
+  ('recruitment-candidate', 'recruitment', 'candidate', 'Candidate'),
+  ('recruitment-employer', 'recruitment', 'employer', 'Employer'),
+  ('housing-seeker', 'housing', 'property_seeker', 'Property Seeker'),
+  ('housing-owner', 'housing', 'property_owner', 'Property Owner'),
+  ('housing-agent', 'housing', 'housing_agent', 'Housing Agent'),
+  ('stores-customer', 'stores', 'customer', 'Customer'),
+  ('stores-vendor', 'stores', 'vendor', 'Store Vendor')
+ON CONFLICT (division_id, role_key) DO UPDATE SET name = EXCLUDED.name;
+
 CREATE INDEX IF NOT EXISTS questions_material_id_idx ON questions(material_id);
 CREATE INDEX IF NOT EXISTS questions_examination_category_idx
   ON questions(examination_category, category);
 CREATE INDEX IF NOT EXISTS practice_question_responses_user_answered_idx
   ON practice_question_responses(user_id, answered_at DESC);
 CREATE INDEX IF NOT EXISTS exam_attempts_user_completed_idx ON exam_attempts(user_id, completed_at DESC);
+CREATE INDEX IF NOT EXISTS nigrum_user_division_memberships_user_idx
+  ON nigrum_user_division_memberships(user_id, division_id, status);
+CREATE INDEX IF NOT EXISTS nigrum_governance_decisions_status_idx
+  ON nigrum_governance_decisions(status, expires_at);
+CREATE INDEX IF NOT EXISTS nigrum_governance_exceptions_status_idx
+  ON nigrum_governance_exceptions(status, expires_at);
+CREATE INDEX IF NOT EXISTS nigrum_audit_events_entity_idx
+  ON nigrum_audit_events(entity_type, entity_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS nigrum_source_approvals_status_idx
+  ON nigrum_source_approvals(status, expires_at, next_review_at);
+CREATE INDEX IF NOT EXISTS ag_commodities_category_idx
+  ON ag_commodities(category_id, active);
+CREATE INDEX IF NOT EXISTS ag_suppliers_country_state_idx
+  ON ag_suppliers(country_code, state_name, verification_status);
+CREATE INDEX IF NOT EXISTS ag_product_listings_search_idx
+  ON ag_product_listings(commodity_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ag_inventory_batches_supplier_idx
+  ON ag_inventory_batches(supplier_id, commodity_id, status);
+CREATE INDEX IF NOT EXISTS ag_rfq_buyer_status_idx
+  ON ag_rfq(buyer_id, status, delivery_deadline);
+CREATE INDEX IF NOT EXISTS ag_supplier_bids_rfq_status_idx
+  ON ag_supplier_bids(rfq_id, status);
+CREATE INDEX IF NOT EXISTS ag_supplier_matches_rfq_score_idx
+  ON ag_supplier_matches(rfq_id, eligible DESC, score DESC);
+CREATE INDEX IF NOT EXISTS ag_trade_orders_buyer_status_idx
+  ON ag_trade_orders(buyer_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS ag_inventory_assessments_batch_idx
+  ON ag_inventory_assessments(batch_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ag_shipment_events_shipment_idx
+  ON ag_shipment_events(shipment_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS recruitment_jobs_status_published_idx
+  ON recruitment_jobs(status, published_at DESC);
+CREATE INDEX IF NOT EXISTS recruitment_applications_candidate_idx
+  ON recruitment_applications(candidate_id, applied_at DESC);
+CREATE INDEX IF NOT EXISTS recruitment_applications_job_status_idx
+  ON recruitment_applications(job_id, status, applied_at DESC);
+CREATE INDEX IF NOT EXISTS recruitment_interviews_application_idx
+  ON recruitment_interviews(application_id, scheduled_at);
+CREATE INDEX IF NOT EXISTS housing_properties_status_idx
+  ON housing_properties(status, verification_status, created_at DESC);
+CREATE INDEX IF NOT EXISTS housing_inquiries_property_status_idx
+  ON housing_inquiries(property_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS housing_property_assessments_idx
+  ON housing_property_assessments(property_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS store_products_public_idx
+  ON store_products(status, category, created_at DESC);
+CREATE INDEX IF NOT EXISTS store_orders_customer_idx
+  ON store_orders(customer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS store_orders_vendor_status_idx
+  ON store_orders(vendor_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS store_order_items_order_idx
+  ON store_order_items(order_id);
+CREATE INDEX IF NOT EXISTS store_inventory_events_product_idx
+  ON store_inventory_events(product_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS store_order_events_order_idx
+  ON store_order_events(order_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ai_jobs_division_status_idx
+  ON ai_jobs(division_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS ai_usage_logs_job_idx
+  ON ai_usage_logs(ai_job_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ag_lead_evidence_company_idx
+  ON ag_lead_evidence(company_name, verification_status);
+CREATE INDEX IF NOT EXISTS ag_lead_discovery_runs_status_idx
+  ON ag_lead_discovery_runs(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS exam_payments_user_created_idx ON exam_payments(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS exam_payments_status_created_idx ON exam_payments(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS exam_sessions_user_status_idx ON exam_sessions(user_id, status);
