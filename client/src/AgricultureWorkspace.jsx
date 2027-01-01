@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import DivisionSectionNav from './DivisionSectionNav.jsx'
 
 const emptySupplier = {
   businessName: '',
@@ -252,6 +253,18 @@ function AgricultureWorkspace({ api, user }) {
       </select>
     </label>
   )
+  const sections = [
+    { id: 'agriculture-profiles', label: 'Business profiles' },
+    ...(data.supplier ? [{ id: 'agriculture-supplier', label: 'Supplier tools' }] : []),
+    ...(data.buyer ? [{ id: 'agriculture-buyer', label: 'Procurement' }] : []),
+    ...(data.supplier ? [{ id: 'agriculture-bids', label: 'Bids sent' }] : []),
+    { id: 'agriculture-orders', label: 'Orders' },
+    { id: 'agriculture-marketplace', label: 'Marketplace' },
+    ...(user.role === 'admin' ? [
+      { id: 'agriculture-admin-profiles', label: 'Profile review' },
+      { id: 'agriculture-admin-assessments', label: 'Quality records' },
+    ] : []),
+  ]
 
   return (
     <div className="ag-workspace">
@@ -262,8 +275,9 @@ function AgricultureWorkspace({ api, user }) {
           <p>Manage your business profile, commodity listings, procurement requests, supplier bids and order progress.</p></div>
         <StatusBadge>{data.supplier?.verification_status || data.buyer?.verification_status || 'account setup'}</StatusBadge>
       </section>
+      <DivisionSectionNav sections={sections} />
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="agriculture-profiles">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">GET STARTED</p><h2>Business profiles</h2></div><p>Verification is reviewed by an administrator before publishing or bidding.</p></div>
         <div className="ag-two-columns">
           <div className="ag-card">
@@ -298,7 +312,7 @@ function AgricultureWorkspace({ api, user }) {
       </section>
 
       {data.supplier && (
-        <section className="ag-panel">
+        <section className="ag-panel" id="agriculture-supplier">
           <div className="ag-panel-heading"><div><p className="ecosystem-kicker">SUPPLIER WORKSPACE</p><h2>Listings &amp; inventory</h2></div><StatusBadge>{data.supplier.verification_status}</StatusBadge></div>
           <div className="ag-two-columns">
             <div className="ag-card">
@@ -341,7 +355,7 @@ function AgricultureWorkspace({ api, user }) {
       )}
 
       {data.buyer && (
-        <section className="ag-panel">
+        <section className="ag-panel" id="agriculture-buyer">
           <div className="ag-panel-heading"><div><p className="ecosystem-kicker">BUYER WORKSPACE</p><h2>Procurement &amp; offers</h2></div><StatusBadge>{data.buyer.verification_status}</StatusBadge></div>
           <div className="ag-card">
             <h3>Create a procurement request</h3>
@@ -382,11 +396,11 @@ function AgricultureWorkspace({ api, user }) {
         </section>
       )}
 
-      {data.supplier && <section className="ag-panel"><p className="ecosystem-kicker">BIDS SENT</p><h2>Your bids</h2>
+      {data.supplier && <section className="ag-panel" id="agriculture-bids"><p className="ecosystem-kicker">BIDS SENT</p><h2>Your bids</h2>
         {data.mineBids.length ? <ul className="ag-record-list">{data.mineBids.map((bid) => <li key={bid.id}><div><strong>{bid.rfq_title}</strong><span>{bid.commodity_name} · {bid.quantity} {bid.quantity_unit} · {bid.status}</span></div><StatusBadge>{bid.rfq_status}</StatusBadge></li>)}</ul> : <p>You have not submitted any bids yet.</p>}
       </section>}
 
-      <section className="ag-panel"><p className="ecosystem-kicker">TRADE ORDERS</p><h2>Orders &amp; fulfilment</h2>
+      <section className="ag-panel" id="agriculture-orders"><p className="ecosystem-kicker">TRADE ORDERS</p><h2>Orders &amp; fulfilment</h2>
         {data.orders.length ? <ul className="ag-record-list">{data.orders.map((order) => (
           <li key={order.id}><div><strong>{order.rfq_title}</strong><span>{order.commodity_name} · {order.quantity} {order.quantity_unit} · {order.is_buyer ? `Supplier: ${order.supplier_name}` : `Buyer: ${order.buyer_name}`}</span><StatusBadge>{order.status}</StatusBadge>
             {order.shipment_id && <div className="ag-shipment-timeline"><strong>Shipment · {order.shipment_status.replaceAll('_', ' ')}</strong><span>{order.carrier_name || 'Carrier not provided'}{order.tracking_reference ? ` · ${order.tracking_reference}` : ''}</span><span>{order.shipment_origin || 'Origin pending'} → {order.shipment_destination || 'Destination pending'}</span>{order.shipment_events?.map((event) => <span key={event.id}>{event.eventType.replaceAll('_', ' ')}{event.location ? ` · ${event.location}` : ''}{event.details ? ` · ${event.details}` : ''}</span>)}</div>}
@@ -417,7 +431,7 @@ function AgricultureWorkspace({ api, user }) {
         ))}</ul> : <p>No trade orders yet. Orders created here record agreement status only; payment and settlement are not processed.</p>}
       </section>
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="agriculture-marketplace">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">COMMODITY MARKETPLACE</p><h2>Listings &amp; business directories</h2></div><span>{data.listings.length} listings · {data.suppliers.length} suppliers · {data.buyers.length} buyers</span></div>
         <div className="ag-two-columns">
           <div className="ag-card"><h3>Available listings</h3>
@@ -433,11 +447,11 @@ function AgricultureWorkspace({ api, user }) {
         <p className="ag-disclaimer">Indicative seller prices are not verified market benchmarks. External price feeds, buyer intelligence and carrier integrations are not connected; shipment status is user-entered.</p>
       </section>
 
-      {user.role === 'admin' && <section className="ag-panel"><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Agriculture profile review</h2>
+      {user.role === 'admin' && <section className="ag-panel" id="agriculture-admin-profiles"><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Agriculture profile review</h2>
         {adminProfiles.length ? <ul className="ag-record-list">{adminProfiles.map((profile) => <li key={`${profile.profile_type}-${profile.id}`}><div><strong>{profile.name} · {profile.profile_type}</strong><span>{profile.category || 'Category not provided'} · {profile.country_code} · {profile.email}</span></div><div className="ag-record-actions"><button type="button" disabled={busy} onClick={() => reviewProfile(profile, 'under_review')}>Under review</button><button type="button" disabled={busy} onClick={() => reviewProfile(profile, 'verified')}>Verify</button><button type="button" className="ag-secondary-button" disabled={busy} onClick={() => reviewProfile(profile, 'rejected')}>Reject</button></div></li>)}</ul> : <p>No profiles are waiting for review.</p>}
       </section>}
 
-      {user.role === 'admin' && <section className="ag-panel"><p className="ecosystem-kicker">QUALITY &amp; EXPORT RECORDS</p><h2>Inventory assessment evidence</h2>
+      {user.role === 'admin' && <section className="ag-panel" id="agriculture-admin-assessments"><p className="ecosystem-kicker">QUALITY &amp; EXPORT RECORDS</p><h2>Inventory assessment evidence</h2>
         {adminBatches.length ? <ul className="ag-record-list">{adminBatches.map((batch) => {
           const form = assessmentForms[batch.id] || { assessmentType: 'quality_inspection', status: 'needs_follow_up', providerName: '', referenceNumber: '', evidenceUrl: '', findings: '' }
           return <li className="ag-assessment-row" key={batch.id}><div><strong>{batch.commodity_name} · {batch.quantity} {batch.quantity_unit} · {batch.supplier_name}</strong><span>Passport {batch.passport_code} · {batch.status}</span>{batch.assessments?.map((assessment) => <span key={assessment.id}>{assessment.assessmentType.replaceAll('_', ' ')}: {assessment.status.replaceAll('_', ' ')} · {assessment.providerName}{assessment.referenceNumber ? ` · ${assessment.referenceNumber}` : ''}</span>)}</div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import DivisionSectionNav from './DivisionSectionNav.jsx'
 
 const errorMessage = (error) => error.response?.data?.message || 'The request could not be completed. Please try again.'
 const readable = (value) => String(value || '').replaceAll('_', ' ')
@@ -164,6 +165,13 @@ function StoresWorkspace({ api, user }) {
     groups[product.vendor_id].products.push(product)
     return groups
   }, {})
+  const sections = [
+    { id: 'stores-profiles', label: 'Profiles' },
+    ...(data.vendor ? [{ id: 'stores-vendor', label: 'Vendor tools' }] : []),
+    { id: 'stores-marketplace', label: 'Marketplace' },
+    ...((data.vendor || data.customer) ? [{ id: 'stores-orders', label: 'Order history' }] : []),
+    ...(user.role === 'admin' ? [{ id: 'stores-admin', label: 'Vendor review' }] : []),
+  ]
 
   return (
     <div className="ag-workspace stores-workspace">
@@ -173,8 +181,9 @@ function StoresWorkspace({ api, user }) {
         <div><p className="ecosystem-kicker">STORES WORKSPACE</p><h2>Discover products and manage orders</h2>
           <p>Verified vendors can publish products. Customers can place and track orders; payments and settlement are not connected.</p></div>
       </section>
+      <DivisionSectionNav sections={sections} />
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="stores-profiles">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">ACCOUNT SETUP</p><h2>Vendor &amp; customer profiles</h2></div><p>One account can shop and sell.</p></div>
         <div className="ag-two-columns">
           <div className="ag-card"><h3>Vendor profile</h3>
@@ -203,7 +212,7 @@ function StoresWorkspace({ api, user }) {
       </section>
 
       {data.vendor && (
-        <section className="ag-panel">
+        <section className="ag-panel" id="stores-vendor">
           <div className="ag-panel-heading"><div><p className="ecosystem-kicker">VENDOR TOOLS</p><h2>Your product catalogue</h2></div><p>New products start as drafts and require verified vendor status to publish.</p></div>
           <div className="ag-card">
             <h3>Add a product</h3>
@@ -245,7 +254,7 @@ function StoresWorkspace({ api, user }) {
         </section>
       )}
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="stores-marketplace">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">MARKETPLACE</p><h2>Products from verified vendors</h2></div><p>Orders must be placed separately for each vendor.</p></div>
         {!data.customer && <p>Create a customer profile to place orders.</p>}
         {Object.entries(productGroups).map(([vendorId, group]) => (
@@ -269,7 +278,7 @@ function StoresWorkspace({ api, user }) {
         {!Object.keys(productGroups).length && <p>No products are currently available.</p>}
       </section>
 
-      {(data.vendor || data.customer) && <section className="ag-panel">
+      {(data.vendor || data.customer) && <section className="ag-panel" id="stores-orders">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">ORDER HISTORY</p><h2>Your orders</h2></div><p>Payment processing is not connected.</p></div>
         <div className="ag-record-list">
           {data.orders.map((order) => (
@@ -298,7 +307,7 @@ function StoresWorkspace({ api, user }) {
         </div>
       </section>}
 
-      {user.role === 'admin' && <section className="ag-panel">
+      {user.role === 'admin' && <section className="ag-panel" id="stores-admin">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Vendor verification queue</h2></div></div>
         <div className="ag-record-list">
           {data.reviews.map((vendor) => <article className="ag-card" key={vendor.id}>

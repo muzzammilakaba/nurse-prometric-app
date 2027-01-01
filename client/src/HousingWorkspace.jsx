@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import DivisionSectionNav from './DivisionSectionNav.jsx'
 
 const errorMessage = (error) => error.response?.data?.message || 'The request could not be completed. Please try again.'
 const readable = (value) => String(value || '').replaceAll('_', ' ')
@@ -143,6 +144,15 @@ function HousingWorkspace({ api, user }) {
   if (loading) return <p className="ag-loading" role="status">Loading Housing workspace…</p>
   if (!data) return <section className="division-notice" role="alert"><p>{error}</p><button type="button" onClick={load}>Try again</button></section>
 
+  const sections = [
+    { id: 'housing-profiles', label: 'Profiles' },
+    ...(data.provider ? [{ id: 'housing-provider', label: 'Provider tools' }] : []),
+    ...(data.seeker ? [{ id: 'housing-inquiries', label: 'My inquiries' }] : []),
+    { id: 'housing-discovery', label: 'Property listings' },
+    { id: 'housing-passport', label: 'Property passport' },
+    ...(user.role === 'admin' ? [{ id: 'housing-admin', label: 'Administration' }] : []),
+  ]
+
   return (
     <div className="ag-workspace housing-workspace">
       {error && <div className="ag-feedback error" role="alert">{error}</div>}
@@ -151,8 +161,9 @@ function HousingWorkspace({ api, user }) {
         <div><p className="ecosystem-kicker">HOUSING WORKSPACE</p><h2>Discover a place to call home</h2>
           <p>Browse verified property records, contact owners or agents, and manage your own listings and inquiries.</p></div>
       </section>
+      <DivisionSectionNav sections={sections} />
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="housing-profiles">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">ACCOUNT SETUP</p><h2>Property provider &amp; seeker profiles</h2></div><p>One account can represent a provider, a seeker, or both.</p></div>
         <div className="ag-two-columns">
           <div className="ag-card"><h3>Owner or agent profile</h3>
@@ -178,7 +189,7 @@ function HousingWorkspace({ api, user }) {
         </div>
       </section>
 
-      {data.provider && <section className="ag-panel">
+      {data.provider && <section className="ag-panel" id="housing-provider">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">OWNER &amp; AGENT TOOLS</p><h2>Property listings &amp; inquiries</h2></div><span className="ag-status">{readable(data.provider.verification_status)}</span></div>
         <div className="ag-card"><h3>Create a property draft</h3>
           {data.provider.verification_status !== 'verified' ? <p>Provider verification is required before creating a property listing.</p> : (
@@ -208,11 +219,11 @@ function HousingWorkspace({ api, user }) {
         </div>
       </section>}
 
-      {data.seeker && <section className="ag-panel"><p className="ecosystem-kicker">SEEKER ACTIVITY</p><h2>Your inquiries</h2>
+      {data.seeker && <section className="ag-panel" id="housing-inquiries"><p className="ecosystem-kicker">SEEKER ACTIVITY</p><h2>Your inquiries</h2>
         {data.inquiries.length ? <ul className="ag-record-list">{data.inquiries.map((inquiry) => <li key={inquiry.id}><div><strong>{inquiry.property_title}</strong><span>{inquiry.provider_name} · {inquiry.city} · {readable(inquiry.status)}</span><p>{inquiry.message}</p></div></li>)}</ul> : <p>You have not contacted a property provider yet.</p>}
       </section>}
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="housing-discovery">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">PROPERTY DISCOVERY</p><h2>Verified property listings</h2></div><span>{data.properties.length} properties</span></div>
         {data.seeker && <p className="ag-disclaimer">Sending an inquiry shares your name, account email address and message with the property's owner or agent. Exact street addresses are not displayed publicly.</p>}
         {data.properties.length ? <div className="ag-job-grid">{data.properties.map((property) => <article className="ag-card" key={property.id}>
@@ -223,12 +234,12 @@ function HousingWorkspace({ api, user }) {
         </article>)}</div> : <p>No verified properties are currently listed.</p>}
       </section>
 
-      <section className="ag-panel"><div><p className="ecosystem-kicker">PROPERTY PASSPORT</p><h2>Look up a passport</h2></div>
+      <section className="ag-panel" id="housing-passport"><div><p className="ecosystem-kicker">PROPERTY PASSPORT</p><h2>Look up a passport</h2></div>
         <form className="ag-form ag-passport-search" onSubmit={findPassport}><label>Passport code<input required maxLength="32" value={passportCode} onChange={(event) => setPassportCode(event.target.value)} placeholder="NIG-HOME-…" /></label><button disabled={busy}>Find verified property</button></form>
         {passport && <div className="ag-card"><h3>{passport.title}</h3><p>{passport.property_type} · {passport.listing_type} · {passport.city}, {passport.country_code}</p><p>{passport.provider_name} · Verification reference: {passport.verification_reference}</p><p className="ag-disclaimer">The passport records listing details and a verification reference; it is not a land-title guarantee or legal opinion.</p></div>}
       </section>
 
-      {user.role === 'admin' && <section className="ag-panel"><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Provider &amp; property verification</h2>
+      {user.role === 'admin' && <section className="ag-panel" id="housing-admin"><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Provider &amp; property verification</h2>
         <div className="ag-card"><h3>Property owners and agents</h3>
           {adminProviders.length ? <ul className="ag-record-list">{adminProviders.map((provider) => <li key={provider.id}><div><strong>{provider.display_name} · {readable(provider.provider_type)}</strong><span>{provider.agency_name || 'Independent'} · {provider.country_code} · {provider.email}</span></div><div className="ag-record-actions"><button type="button" disabled={busy} onClick={() => reviewProvider(provider, 'under_review')}>Under review</button><button type="button" disabled={busy} onClick={() => reviewProvider(provider, 'verified')}>Verify</button><button type="button" className="ag-secondary-button" disabled={busy} onClick={() => reviewProvider(provider, 'rejected')}>Reject</button></div></li>)}</ul> : <p>No providers need review.</p>}
         </div>

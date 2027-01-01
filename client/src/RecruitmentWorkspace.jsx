@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import DivisionSectionNav from './DivisionSectionNav.jsx'
 
 const employmentTypes = [
   ['full_time', 'Full-time'],
@@ -136,6 +137,15 @@ function RecruitmentWorkspace({ api, user }) {
   if (loading) return <p className="ag-loading" role="status">Loading Recruitment workspace…</p>
   if (!data) return <section className="division-notice" role="alert"><p>{error}</p><button type="button" onClick={load}>Try again</button></section>
 
+  const sections = [
+    { id: 'recruitment-profiles', label: 'Profiles' },
+    ...(data.employer ? [{ id: 'recruitment-employer', label: 'Employer tools' }] : []),
+    ...(data.candidate ? [{ id: 'recruitment-applications', label: 'My applications' }] : []),
+    { id: 'recruitment-opportunities', label: 'Job opportunities' },
+    ...((data.employer || data.candidate) ? [{ id: 'recruitment-interviews', label: 'Interviews' }] : []),
+    ...(user.role === 'admin' ? [{ id: 'recruitment-admin', label: 'Employer review' }] : []),
+  ]
+
   return (
     <div className="ag-workspace recruitment-workspace">
       {error && <div className="ag-feedback error" role="alert">{error}</div>}
@@ -144,8 +154,9 @@ function RecruitmentWorkspace({ api, user }) {
         <div><p className="ecosystem-kicker">RECRUITMENT WORKSPACE</p><h2>Find the right next step</h2>
           <p>Build a candidate profile, explore verified employers, publish job opportunities and manage applications and interviews.</p></div>
       </section>
+      <DivisionSectionNav sections={sections} />
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="recruitment-profiles">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">ACCOUNT SETUP</p><h2>Candidate &amp; employer profiles</h2></div><p>One account can represent a candidate, an employer, or both.</p></div>
         <div className="ag-two-columns">
           <div className="ag-card"><h3>Candidate profile</h3>
@@ -172,7 +183,7 @@ function RecruitmentWorkspace({ api, user }) {
         </div>
       </section>
 
-      {data.employer && <section className="ag-panel">
+      {data.employer && <section className="ag-panel" id="recruitment-employer">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">EMPLOYER TOOLS</p><h2>Jobs &amp; applicant pipeline</h2></div><span className="ag-status">{readable(data.employer.verification_status)}</span></div>
         <div className="ag-card"><h3>Create a job draft</h3>
           <form className="ag-form" onSubmit={saveJob}>
@@ -208,11 +219,11 @@ function RecruitmentWorkspace({ api, user }) {
         ))}</ul> : <p>No job drafts yet.</p>}
       </section>}
 
-      {data.candidate && <section className="ag-panel"><p className="ecosystem-kicker">CANDIDATE ACTIVITY</p><h2>Your applications</h2>
+      {data.candidate && <section className="ag-panel" id="recruitment-applications"><p className="ecosystem-kicker">CANDIDATE ACTIVITY</p><h2>Your applications</h2>
         {data.applications.length ? <ul className="ag-record-list">{data.applications.map((application) => <li key={application.id}><div><strong>{application.job_title}</strong><span>{application.employer_name} · {application.location || 'Location not specified'} · {readable(application.status)}</span></div>{['submitted', 'shortlisted'].includes(application.status) && <button type="button" className="ag-secondary-button" disabled={busy} onClick={() => perform(() => api.post(`/recruitment/applications/${application.id}/withdraw`), 'Application withdrawn.')}>Withdraw application</button>}</li>)}</ul> : <p>You have not applied to any jobs yet.</p>}
       </section>}
 
-      <section className="ag-panel">
+      <section className="ag-panel" id="recruitment-opportunities">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">OPPORTUNITIES</p><h2>Published jobs</h2></div><span>{data.jobs.length} open roles</span></div>
         {data.candidate && <p className="ag-disclaimer">Applying shares your candidate profile, name, email address and cover letter with that job's employer.</p>}
         {data.jobs.length ? <div className="ag-job-grid">{data.jobs.map((job) => (
@@ -223,11 +234,11 @@ function RecruitmentWorkspace({ api, user }) {
         <p className="ag-disclaimer">Candidate matching, background checks, external recruitment intelligence and automated outreach are not enabled. Employer profile verification is separate from verifying individual job claims.</p>
       </section>
 
-      {(data.employer || data.candidate) && <section className="ag-panel"><p className="ecosystem-kicker">INTERVIEWS</p><h2>Scheduled interviews</h2>
+      {(data.employer || data.candidate) && <section className="ag-panel" id="recruitment-interviews"><p className="ecosystem-kicker">INTERVIEWS</p><h2>Scheduled interviews</h2>
         {data.interviews.length ? <ul className="ag-record-list">{data.interviews.map((interview) => <li key={interview.id}><div><strong>{interview.job_title} · {interview.employer_name}</strong><span>{new Date(interview.scheduled_at).toLocaleString()} · {readable(interview.status)}</span>{interview.meeting_url && <a href={interview.meeting_url} target="_blank" rel="noreferrer">Open meeting link</a>}{interview.notes && <span>{interview.notes}</span>}</div></li>)}</ul> : <p>No interviews are scheduled.</p>}
       </section>}
 
-      {user.role === 'admin' && <section className="ag-panel"><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Employer verification</h2>
+      {user.role === 'admin' && <section className="ag-panel" id="recruitment-admin"><p className="ecosystem-kicker">ADMINISTRATION</p><h2>Employer verification</h2>
         {adminEmployers.length ? <ul className="ag-record-list">{adminEmployers.map((employer) => <li key={employer.id}><div><strong>{employer.company_name} · {employer.industry || 'Industry not listed'}</strong><span>{employer.country_code} · {employer.email} · {readable(employer.verification_status)}</span><p>{employer.description}</p></div><div className="ag-record-actions"><button type="button" disabled={busy} onClick={() => reviewEmployer(employer, 'under_review')}>Under review</button><button type="button" disabled={busy} onClick={() => reviewEmployer(employer, 'verified')}>Verify</button><button type="button" className="ag-secondary-button" disabled={busy} onClick={() => reviewEmployer(employer, 'rejected')}>Reject</button></div></li>)}</ul> : <p>No employer profiles need review.</p>}
       </section>}
     </div>
