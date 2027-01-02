@@ -9,7 +9,8 @@
     "dev": "concurrently \"npm run server\" \"npm run client\"",
     "build": "npm --prefix client run build",
     "start": "node server/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "protect:assets": "node scripts/protect-render-assets.js"
   },
   "keywords": [],
   "author": "",
