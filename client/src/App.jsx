@@ -17,6 +17,7 @@ import { NurseNiaMascot } from './components/nursing-assets/NurseNiaMascot.tsx'
 import { LeadershipStar, MilestoneMascot, MochiCat, PipParrot, PulsePuppy } from './components/nursing-assets/StudyPets.tsx'
 import { getEcosystemRoute } from './ecosystem.js'
 import './App.css'
+import './Ecosystem.css'
 
 const RecruitmentWorkspace = lazy(() => import('./RecruitmentWorkspace.jsx'))
 const StoresWorkspace = lazy(() => import('./StoresWorkspace.jsx'))
