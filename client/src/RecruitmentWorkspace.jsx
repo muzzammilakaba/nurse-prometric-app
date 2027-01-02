@@ -15,6 +15,11 @@ const readable = (value) => String(value || '').replaceAll('_', ' ')
 function RecruitmentWorkspace({ api, user }) {
   const [data, setData] = useState(null)
   const [adminEmployers, setAdminEmployers] = useState([])
+  const [globalJobs, setGlobalJobs] = useState([])
+  const [employerDirectory, setEmployerDirectory] = useState([])
+  const [savedJobs, setSavedJobs] = useState([])
+  const [trackedApplications, setTrackedApplications] = useState([])
+  const [careerFilters, setCareerFilters] = useState({ query: '', country: '', remote: false, visa: false, employmentType: '' })
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -28,11 +33,15 @@ function RecruitmentWorkspace({ api, user }) {
 
   const load = useCallback(async () => {
     try {
-      const [profiles, employers, jobs, interviews] = await Promise.all([
+      const [profiles, employers, jobs, interviews, globalJobsResult, employerDirectoryResult, savedJobsResult, trackerResult] = await Promise.all([
         api.get('/recruitment/me'),
         api.get('/recruitment/employers'),
         api.get('/recruitment/jobs'),
         api.get('/recruitment/interviews/mine'),
+        api.get('/careers/jobs'),
+        api.get('/careers/employers'),
+        api.get('/careers/saved'),
+        api.get('/careers/application-tracker'),
       ])
       const next = {
         candidate: profiles.data.candidate,
@@ -43,6 +52,10 @@ function RecruitmentWorkspace({ api, user }) {
         applications: [],
         interviews: interviews.data.interviews,
       }
+      setGlobalJobs(globalJobsResult.data.jobs)
+      setEmployerDirectory(employerDirectoryResult.data.employers)
+      setSavedJobs(savedJobsResult.data.jobs)
+      setTrackedApplications(trackerResult.data.applications)
       const extra = []
       if (next.candidate) extra.push(api.get('/recruitment/applications/mine').then((result) => { next.applications = result.data.applications }))
       if (next.employer) {
@@ -89,6 +102,41 @@ function RecruitmentWorkspace({ api, user }) {
     const { name, value } = event.target
     setter((current) => ({ ...current, [name]: value }))
   }
+
+  const applyCareerFilters = async (event) => {
+    event?.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const params = new URLSearchParams()
+      if (careerFilters.query) params.set('query', careerFilters.query)
+      if (careerFilters.country) params.set('country', careerFilters.country)
+      if (careerFilters.remote) params.set('remote', 'true')
+      if (careerFilters.visa) params.set('visa', 'true')
+      if (careerFilters.employmentType) params.set('employmentType', careerFilters.employmentType)
+      const result = await api.get(`/careers/jobs${params.size ? `?${params.toString()}` : ''}`)
+      setGlobalJobs(result.data.jobs)
+    } catch (filterError) {
+      setError(errorMessage(filterError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveCareerJob = (jobId) => perform(
+    () => api.post(`/careers/jobs/${jobId}/save`),
+    'Job saved.',
+  )
+
+  const unsaveCareerJob = (jobId) => perform(
+    () => api.delete(`/careers/jobs/${jobId}/save`),
+    'Job removed from saved jobs.',
+  )
+
+  const trackCareerApplication = (jobId, status = 'saved') => perform(
+    () => api.post('/careers/application-tracker', { vacancyId: jobId, status }),
+    'Application tracker updated.',
+  )
 
   const saveCandidate = (event) => {
     event.preventDefault()
@@ -138,6 +186,10 @@ function RecruitmentWorkspace({ api, user }) {
   if (!data) return <section className="division-notice" role="alert"><p>{error}</p><button type="button" onClick={load}>Try again</button></section>
 
   const sections = [
+    { id: 'careers-global', label: 'Global Jobs' },
+    { id: 'careers-employers', label: 'Employer Directory' },
+    { id: 'careers-saved', label: 'Saved Jobs' },
+    { id: 'careers-tracker', label: 'Application Tracker' },
     { id: 'recruitment-profiles', label: 'Profiles' },
     ...(data.employer ? [{ id: 'recruitment-employer', label: 'Employer tools' }] : []),
     ...(data.candidate ? [{ id: 'recruitment-applications', label: 'My applications' }] : []),
@@ -155,6 +207,76 @@ function RecruitmentWorkspace({ api, user }) {
           <p>Build a candidate profile, explore verified employers, publish job opportunities and manage applications and interviews.</p></div>
       </section>
       <DivisionSectionNav sections={sections} />
+
+      <section className="ag-panel" id="careers-global">
+        <div className="ag-panel-heading">
+          <div><p className="ecosystem-kicker">GLOBAL JOB INTELLIGENCE</p><h2>Discover public vacancies</h2></div>
+          <span>{globalJobs.length} listings</span>
+        </div>
+        <form className="ag-form" onSubmit={applyCareerFilters}>
+          <div className="ag-form-row">
+            <label>Search<input value={careerFilters.query} onChange={(event) => setCareerFilters((current) => ({ ...current, query: event.target.value }))} placeholder="Job title, skill or employer" /></label>
+            <label>Country code<input value={careerFilters.country} maxLength="2" onChange={(event) => setCareerFilters((current) => ({ ...current, country: event.target.value.toUpperCase() }))} placeholder="NG" /></label>
+          </div>
+          <div className="ag-form-row">
+            <label>Employment type<select value={careerFilters.employmentType} onChange={(event) => setCareerFilters((current) => ({ ...current, employmentType: event.target.value }))}><option value="">Any</option><option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="temporary">Temporary</option><option value="internship">Internship</option></select></label>
+            <label className="ag-checkbox"><input type="checkbox" checked={careerFilters.remote} onChange={(event) => setCareerFilters((current) => ({ ...current, remote: event.target.checked }))} />Remote only</label>
+          </div>
+          <label className="ag-checkbox"><input type="checkbox" checked={careerFilters.visa} onChange={(event) => setCareerFilters((current) => ({ ...current, visa: event.target.checked }))} />Visa sponsorship stated</label>
+          <button type="submit" disabled={busy}>Apply filters</button>
+        </form>
+        {globalJobs.length ? (
+          <div className="ag-job-grid">
+            {globalJobs.map((job) => (
+              <article className="ag-card" key={job.id}>
+                <span className="ag-status">{job.employment_type?.replaceAll('_', ' ') || 'employment type not stated'}</span>
+                <h3>{job.title}</h3>
+                <p className="ag-job-company">{job.employer_name || 'Employer source'} · {job.location || job.country_code || 'Location not stated'}</p>
+                <p>{job.description ? `${job.description.slice(0, 260)}${job.description.length > 260 ? '…' : ''}` : 'No description provided.'}</p>
+                <p className="ag-disclaimer">Source: {job.source_name} · Status: {job.status === 'source_confirmed' ? 'Source-confirmed active vacancy' : 'Unconfirmed'} · {job.remote ? 'Remote' : 'On-site/hybrid'}{job.visa_sponsorship === true ? ' · Visa sponsorship stated' : ''}</p>
+                <div className="ag-record-actions">
+                  {job.application_url && <a className="ag-secondary-button" href={job.application_url} target="_blank" rel="noreferrer">View / apply</a>}
+                  {savedJobs.some((saved) => saved.id === job.id)
+                    ? <button type="button" className="ag-secondary-button" disabled={busy} onClick={() => unsaveCareerJob(job.id)}>Unsave</button>
+                    : <button type="button" disabled={busy} onClick={() => saveCareerJob(job.id)}>Save job</button>}
+                  <button type="button" className="ag-secondary-button" disabled={busy} onClick={() => trackCareerApplication(job.id, 'saved')}>Track application</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : <p>No source-confirmed global vacancies are available yet.</p>}
+      </section>
+
+      <section className="ag-panel" id="careers-employers">
+        <div className="ag-panel-heading"><div><p className="ecosystem-kicker">EMPLOYER NETWORK</p><h2>Employer directory</h2></div><span>{employerDirectory.length} employers</span></div>
+        {employerDirectory.length ? (
+          <div className="ag-job-grid">
+            {employerDirectory.map((employer) => (
+              <article className="ag-card" key={employer.id}>
+                <h3>{employer.name}</h3>
+                <p>{employer.industry || 'Industry not stated'} · {employer.country_code || 'Country not stated'}</p>
+                <p className="ag-disclaimer">{employer.verification_status.replaceAll('_', ' ')} · {employer.active_vacancies} active vacancy count</p>
+                {employer.official_url && <a href={employer.official_url} target="_blank" rel="noreferrer">Official website</a>}
+                {employer.career_url && <a href={employer.career_url} target="_blank" rel="noreferrer">Career page</a>}
+              </article>
+            ))}
+          </div>
+        ) : <p>No discovered employers are available yet.</p>}
+      </section>
+
+      <section className="ag-panel" id="careers-saved">
+        <div className="ag-panel-heading"><div><p className="ecosystem-kicker">CANDIDATE ACTIVITY</p><h2>Saved Jobs</h2></div><span>{savedJobs.length} saved</span></div>
+        {savedJobs.length ? <ul className="ag-record-list">{savedJobs.map((job) => (
+          <li key={job.id}><div><strong>{job.title}</strong><span>{job.employer_name || 'Employer source'} · {job.location || 'Location not stated'}</span></div><div className="ag-record-actions">{job.application_url && <a className="ag-secondary-button" href={job.application_url} target="_blank" rel="noreferrer">View / apply</a>}<button type="button" className="ag-secondary-button" disabled={busy} onClick={() => unsaveCareerJob(job.id)}>Unsave</button></div></li>
+        ))}</ul> : <p>Jobs you save will appear here.</p>}
+      </section>
+
+      <section className="ag-panel" id="careers-tracker">
+        <div className="ag-panel-heading"><div><p className="ecosystem-kicker">APPLICATION TRACKER</p><h2>Your application activity</h2></div><span>{trackedApplications.length} tracked</span></div>
+        {trackedApplications.length ? <ul className="ag-record-list">{trackedApplications.map((application) => (
+          <li key={application.id}><div><strong>{application.title}</strong><span>{application.employer_name || 'Employer source'} · {application.status.replaceAll('_', ' ')}</span>{application.notes && <span>{application.notes}</span>}</div>{application.application_url && <a className="ag-secondary-button" href={application.application_url} target="_blank" rel="noreferrer">Open source application</a>}</li>
+        ))}</ul> : <p>Track discovered vacancies from the Global Jobs section.</p>}
+      </section>
 
       <section className="ag-panel" id="recruitment-profiles">
         <div className="ag-panel-heading"><div><p className="ecosystem-kicker">ACCOUNT SETUP</p><h2>Candidate &amp; employer profiles</h2></div><p>One account can represent a candidate, an employer, or both.</p></div>

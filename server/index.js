@@ -13,6 +13,7 @@ const { initializeDatabase, pool } = require('./db');
 const { getPracticeQuestionQuota } = require('./practiceQuota');
 const { scoreSupplierBid } = require('./agricultureMatching');
 const { createPasswordRecoveryRouter } = require('./passwordRecovery');
+const { syncSource, expireMissingVacancies } = require('./careersSync');
 const {
   PAYSTACK_PRODUCT_ID,
   PAYSTACK_EXAM_NAME,
@@ -2749,6 +2750,222 @@ app.get('/api/recruitment/me', authRequired, async (req, res) => {
   } catch (error) {
     console.error('Could not load Recruitment profiles:', error.message);
     res.status(500).json({ message: 'Recruitment profiles could not be loaded.' });
+  }
+});
+
+app.get('/api/careers/jobs', authRequired, async (req, res) => {
+  const country = String(req.query.country || '').trim().toUpperCase();
+  const query = String(req.query.query || '').trim();
+  const profession = String(req.query.profession || '').trim();
+  const remote = req.query.remote === 'true';
+  const visa = req.query.visa === 'true';
+  const employmentType = String(req.query.employmentType || '').trim();
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+  const values = [];
+  const filters = ["v.status IN ('source_confirmed', 'unconfirmed')"];
+  if (country) {
+    values.push(country);
+    filters.push(`v.country_code = $${values.length}`);
+  }
+  if (profession) {
+    values.push(`%${profession.toLowerCase()}%`);
+    filters.push(`LOWER(COALESCE(v.profession, v.title)) LIKE $${values.length}`);
+  }
+  if (query) {
+    values.push(`%${query.toLowerCase()}%`);
+    filters.push(`(LOWER(v.title) LIKE $${values.length} OR LOWER(v.description) LIKE $${values.length} OR LOWER(e.name) LIKE $${values.length})`);
+  }
+  if (remote) filters.push('v.remote = TRUE');
+  if (visa) filters.push('v.visa_sponsorship = TRUE');
+  if (employmentType) {
+    values.push(employmentType);
+    filters.push(`v.employment_type = $${values.length}`);
+  }
+  values.push(limit);
+  try {
+    const result = await pool.query(
+      `SELECT v.id, v.title, v.description, v.location, v.country_code,
+              v.employment_type, v.remote, v.profession, v.skills,
+              v.salary_min, v.salary_max, v.salary_currency, v.visa_sponsorship,
+              v.canonical_url, v.application_url, v.status, v.published_at,
+              v.discovered_at, v.last_checked_at, v.source_url,
+              e.id AS employer_id, e.name AS employer_name, e.official_url,
+              e.career_url, e.verification_status AS employer_verification_status,
+              s.name AS source_name
+       FROM careers_vacancies v
+       LEFT JOIN careers_employers e ON e.id = v.employer_id
+       JOIN careers_sources s ON s.id = v.source_id
+       WHERE ${filters.join(' AND ')}
+       ORDER BY v.published_at DESC NULLS LAST, v.discovered_at DESC
+       LIMIT $${values.length}`,
+      values,
+    );
+    res.json({ jobs: result.rows });
+  } catch (error) {
+    console.error('Could not load global Careers jobs:', error.message);
+    res.status(500).json({ message: 'Global jobs could not be loaded.' });
+  }
+});
+
+app.get('/api/careers/employers', authRequired, async (req, res) => {
+  const country = String(req.query.country || '').trim().toUpperCase();
+  const query = String(req.query.query || '').trim();
+  const values = [];
+  const filters = ["e.verification_status <> 'rejected'"];
+  if (country) {
+    values.push(country);
+    filters.push(`e.country_code = $${values.length}`);
+  }
+  if (query) {
+    values.push(`%${query.toLowerCase()}%`);
+    filters.push(`(LOWER(e.name) LIKE $${values.length} OR LOWER(e.industry) LIKE $${values.length})`);
+  }
+  values.push(200);
+  try {
+    const result = await pool.query(
+      `SELECT e.id, e.name, e.official_url, e.career_url, e.industry,
+              e.country_code, e.location, e.verification_status,
+              e.source_url, e.discovered_at, e.last_verified_at,
+              COUNT(v.id) FILTER (WHERE v.status IN ('source_confirmed', 'unconfirmed'))::int AS active_vacancies
+       FROM careers_employers e
+       LEFT JOIN careers_vacancies v ON v.employer_id = e.id
+       WHERE ${filters.join(' AND ')}
+       GROUP BY e.id
+       ORDER BY active_vacancies DESC, e.name
+       LIMIT $${values.length}`,
+      values,
+    );
+    res.json({ employers: result.rows });
+  } catch (error) {
+    console.error('Could not load Careers employer directory:', error.message);
+    res.status(500).json({ message: 'The employer directory could not be loaded.' });
+  }
+});
+
+app.post('/api/careers/jobs/:jobId/save', authRequired, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `INSERT INTO careers_saved_jobs (user_id, vacancy_id)
+       VALUES ($1, $2)
+       ON CONFLICT (user_id, vacancy_id) DO NOTHING
+       RETURNING vacancy_id`,
+      [req.session.user.id, req.params.jobId],
+    );
+    if (!result.rowCount) return res.status(409).json({ message: 'This job is already saved.' });
+    res.status(201).json({ saved: true });
+  } catch (error) {
+    console.error('Could not save Careers job:', error.message);
+    res.status(500).json({ message: 'The job could not be saved.' });
+  }
+});
+
+app.delete('/api/careers/jobs/:jobId/save', authRequired, async (req, res) => {
+  await pool.query(
+    'DELETE FROM careers_saved_jobs WHERE user_id = $1 AND vacancy_id = $2',
+    [req.session.user.id, req.params.jobId],
+  );
+  res.json({ saved: false });
+});
+
+app.get('/api/careers/saved', authRequired, async (req, res) => {
+  const result = await pool.query(
+    `SELECT v.id, v.title, v.location, v.country_code, v.employment_type,
+            v.remote, v.canonical_url, v.application_url, v.status, v.published_at,
+            e.name AS employer_name, s.name AS source_name, sv.saved_at
+     FROM careers_saved_jobs sv
+     JOIN careers_vacancies v ON v.id = sv.vacancy_id
+     LEFT JOIN careers_employers e ON e.id = v.employer_id
+     JOIN careers_sources s ON s.id = v.source_id
+     WHERE sv.user_id = $1
+     ORDER BY sv.saved_at DESC
+     LIMIT 200`,
+    [req.session.user.id],
+  );
+  res.json({ jobs: result.rows });
+});
+
+app.post('/api/careers/application-tracker', authRequired, async (req, res) => {
+  const vacancyId = String(req.body?.vacancyId || '').trim();
+  const status = String(req.body?.status || 'saved');
+  const notes = String(req.body?.notes || '').trim();
+  if (!vacancyId || !['saved', 'applied', 'screening', 'interview', 'offered', 'rejected', 'withdrawn'].includes(status) ||
+      notes.length > 2000) {
+    return res.status(400).json({ message: 'Application tracker details are invalid.' });
+  }
+  try {
+    const result = await pool.query(
+      `INSERT INTO careers_application_tracker
+        (id, user_id, vacancy_id, status, applied_at, notes)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (user_id, vacancy_id) DO UPDATE SET
+         status = EXCLUDED.status,
+         applied_at = CASE WHEN EXCLUDED.status = 'applied' THEN COALESCE(careers_application_tracker.applied_at, NOW()) ELSE careers_application_tracker.applied_at END,
+         notes = EXCLUDED.notes,
+         updated_at = NOW()
+       RETURNING *`,
+      [randomUUID(), req.session.user.id, vacancyId, status, status === 'applied' ? new Date() : null, notes],
+    );
+    res.status(201).json({ application: result.rows[0] });
+  } catch (error) {
+    console.error('Could not update Careers application tracker:', error.message);
+    res.status(500).json({ message: 'The application tracker could not be updated.' });
+  }
+});
+
+app.get('/api/careers/application-tracker', authRequired, async (req, res) => {
+  const result = await pool.query(
+    `SELECT a.id, a.status, a.applied_at, a.notes, a.created_at, a.updated_at,
+            v.id AS vacancy_id, v.title, v.location, v.country_code,
+            v.canonical_url, v.application_url,
+            e.name AS employer_name
+     FROM careers_application_tracker a
+     JOIN careers_vacancies v ON v.id = a.vacancy_id
+     LEFT JOIN careers_employers e ON e.id = v.employer_id
+     WHERE a.user_id = $1
+     ORDER BY a.updated_at DESC
+     LIMIT 200`,
+    [req.session.user.id],
+  );
+  res.json({ applications: result.rows });
+});
+
+app.post('/api/admin/careers/sync', adminRequired, async (req, res) => {
+  const sourceId = String(req.body?.sourceId || '');
+  const identifiers = Array.isArray(req.body?.identifiers)
+    ? req.body.identifiers.map((value) => String(value).trim()).filter(Boolean).slice(0, 50)
+    : [];
+  if (!['careers-greenhouse', 'careers-lever', 'careers-ashby'].includes(sourceId) || !identifiers.length) {
+    return res.status(400).json({ message: 'A supported Careers source and at least one board identifier are required.' });
+  }
+  try {
+    const sourceResult = await pool.query('SELECT * FROM careers_sources WHERE id = $1', [sourceId]);
+    if (!sourceResult.rowCount) return res.status(404).json({ message: 'Careers source not found.' });
+    await pool.query(
+      'UPDATE careers_sources SET enabled = TRUE, last_error = NULL, updated_at = NOW() WHERE id = $1',
+      [sourceId],
+    );
+    const result = await syncSource(pool, sourceResult.rows[0], identifiers);
+    const expired = await expireMissingVacancies(pool, sourceResult.rows[0], result.externalIds);
+    await pool.query(
+      'UPDATE careers_sources SET last_synced_at = NOW(), updated_at = NOW() WHERE id = $1',
+      [sourceId],
+    );
+    await recordAuditEvent({
+      actorUserId: req.session.user.id,
+      divisionId: 'recruitment',
+      entityType: 'careers_source',
+      entityId: sourceId,
+      action: 'careers_source_synced',
+      metadata: { identifiers, synced: result.synced, expired },
+    });
+    res.json({ synced: result.synced, expired });
+  } catch (error) {
+    await pool.query(
+      'UPDATE careers_sources SET enabled = FALSE, last_error = $2, updated_at = NOW() WHERE id = $1',
+      [sourceId, error.message],
+    );
+    console.error('Could not sync Careers source:', error.message);
+    res.status(502).json({ message: 'The Careers source could not be synchronized.' });
   }
 });
 

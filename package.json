@@ -10,7 +10,8 @@
     "build": "npm --prefix client run build",
     "start": "node server/index.js",
     "test": "node --test",
-    "protect:assets": "node scripts/protect-render-assets.js"
+    "protect:assets": "node scripts/protect-render-assets.js",
+    "careers:sync": "node scripts/sync-careers.js"
   },
   "keywords": [],
   "author": "",

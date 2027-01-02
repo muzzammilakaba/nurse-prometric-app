@@ -923,6 +923,110 @@ CREATE TABLE IF NOT EXISTS recruitment_interviews (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS careers_sources (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  provider_type TEXT NOT NULL
+    CHECK (provider_type IN ('greenhouse', 'lever', 'ashby', 'openleads', 'public_feed', 'manual')),
+  source_url TEXT,
+  source_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  last_synced_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS careers_employers (
+  id TEXT PRIMARY KEY,
+  canonical_key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  official_url TEXT,
+  career_url TEXT,
+  industry TEXT NOT NULL DEFAULT '',
+  country_code TEXT,
+  location TEXT,
+  verification_status TEXT NOT NULL DEFAULT 'discovered'
+    CHECK (verification_status IN ('discovered', 'publicly_confirmed', 'independently_verified', 'partnered', 'rejected', 'suspended')),
+  source_id TEXT REFERENCES careers_sources(id) ON DELETE SET NULL,
+  source_url TEXT,
+  provenance JSONB NOT NULL DEFAULT '{}'::jsonb,
+  discovered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_verified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS careers_vacancies (
+  id TEXT PRIMARY KEY,
+  employer_id TEXT REFERENCES careers_employers(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES careers_sources(id) ON DELETE RESTRICT,
+  source_external_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '',
+  country_code TEXT,
+  employment_type TEXT,
+  remote BOOLEAN NOT NULL DEFAULT FALSE,
+  profession TEXT,
+  skills JSONB NOT NULL DEFAULT '[]'::jsonb,
+  salary_min NUMERIC,
+  salary_max NUMERIC,
+  salary_currency TEXT,
+  visa_sponsorship BOOLEAN,
+  canonical_url TEXT,
+  application_url TEXT,
+  source_url TEXT,
+  provenance JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'unconfirmed'
+    CHECK (status IN ('unconfirmed', 'source_confirmed', 'expired', 'removed', 'rejected')),
+  published_at TIMESTAMPTZ,
+  discovered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source_id, source_external_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS careers_vacancies_fingerprint_uidx
+  ON careers_vacancies(fingerprint);
+CREATE INDEX IF NOT EXISTS careers_vacancies_status_published_idx
+  ON careers_vacancies(status, published_at DESC);
+CREATE INDEX IF NOT EXISTS careers_vacancies_location_idx
+  ON careers_vacancies(country_code, location);
+CREATE INDEX IF NOT EXISTS careers_employers_name_idx
+  ON careers_employers(name);
+
+CREATE TABLE IF NOT EXISTS careers_vacancy_status_history (
+  id TEXT PRIMARY KEY,
+  vacancy_id TEXT NOT NULL REFERENCES careers_vacancies(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS careers_saved_jobs (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  vacancy_id TEXT NOT NULL REFERENCES careers_vacancies(id) ON DELETE CASCADE,
+  saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, vacancy_id)
+);
+
+CREATE TABLE IF NOT EXISTS careers_application_tracker (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  vacancy_id TEXT NOT NULL REFERENCES careers_vacancies(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'saved'
+    CHECK (status IN ('saved', 'applied', 'screening', 'interview', 'offered', 'rejected', 'withdrawn')),
+  applied_at TIMESTAMPTZ,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, vacancy_id)
+);
+
 CREATE TABLE IF NOT EXISTS housing_providers (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
@@ -1131,6 +1235,14 @@ VALUES
   ('stores-customer', 'stores', 'customer', 'Customer'),
   ('stores-vendor', 'stores', 'vendor', 'Store Vendor')
 ON CONFLICT (division_id, role_key) DO UPDATE SET name = EXCLUDED.name;
+
+INSERT INTO careers_sources (id, name, provider_type, source_url, enabled)
+VALUES
+  ('careers-greenhouse', 'Greenhouse', 'greenhouse', 'https://boards-api.greenhouse.io/', FALSE),
+  ('careers-lever', 'Lever', 'lever', 'https://api.lever.co/', FALSE),
+  ('careers-ashby', 'Ashby', 'ashby', 'https://api.ashbyhq.com/', FALSE),
+  ('careers-openleads', 'OpenLeads', 'openleads', NULL, FALSE)
+ON CONFLICT (id) DO NOTHING;
 
 CREATE INDEX IF NOT EXISTS questions_material_id_idx ON questions(material_id);
 CREATE INDEX IF NOT EXISTS questions_examination_category_idx
