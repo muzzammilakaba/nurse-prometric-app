@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import axios from 'axios'
 import Magnet from '@/components/ReactBits/Magnet.jsx'
@@ -15,9 +15,11 @@ import { NurseAvatar } from './components/nursing-assets/NurseAvatars.tsx'
 import { NursingEquipmentIcon } from './components/nursing-assets/NursingEquipmentIcons.tsx'
 import { NurseNiaMascot } from './components/nursing-assets/NurseNiaMascot.tsx'
 import { LeadershipStar, MilestoneMascot, MochiCat, PipParrot, PulsePuppy } from './components/nursing-assets/StudyPets.tsx'
-import { DivisionEnvironment, DivisionHome } from './Ecosystem.jsx'
 import { getEcosystemRoute } from './ecosystem.js'
 import './App.css'
+
+const RecruitmentWorkspace = lazy(() => import('./RecruitmentWorkspace.jsx'))
+const StoresWorkspace = lazy(() => import('./StoresWorkspace.jsx'))
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api')
 const api = axios.create({ baseURL: API_BASE, withCredentials: true })
@@ -442,8 +444,8 @@ function App() {
       navigate('/login', { replace: true, preserveSearch: isPaymentReturn })
     } else if (user && isPaymentReturn && route.path !== '/education/dashboard') {
       navigate('/education/dashboard', { replace: true, preserveSearch: true })
-    } else if (user && ['/', '/login', '/register', '/forgot-password'].includes(route.path)) {
-      navigate('/divisions', { replace: true })
+    } else if (user && ['/', '/login', '/register', '/forgot-password', '/divisions'].includes(route.path)) {
+      navigate('/education/dashboard', { replace: true })
     }
   }, [authLoading, navigate, route.path, user])
   /* oxlint-enable react/set-state-in-effect */
@@ -544,7 +546,7 @@ function App() {
       setUser(data.user)
       setAuthForm({ displayName: '', email: '', password: '' })
       setStatusMessage('')
-      navigate('/divisions', { replace: true, preserveSearch: true })
+      navigate('/education/dashboard', { replace: true, preserveSearch: true })
     } catch (error) {
       setStatusMessage(error.response?.data?.message || 'The request failed. Check the API server and try again.')
       setStatusTone('error')
@@ -1194,6 +1196,8 @@ function App() {
     { id: 'materials', label: 'Study materials', icon: 'book' },
     { id: 'history', label: 'Exam history', icon: 'chart' },
     { id: 'payments', label: 'Payment history', icon: 'chart' },
+    { id: 'stores', label: 'Stores', icon: 'store' },
+    { id: 'careers', label: 'Careers', icon: 'people' },
   ]
   const adminNavigationItems = user?.role === 'admin'
     ? [{ id: 'admin', label: 'Admin dashboard', icon: 'settings' }]
@@ -1205,6 +1209,8 @@ function App() {
     book: 'book',
     chart: 'clipboard',
     settings: 'clipboard',
+    store: 'clipboard',
+    people: 'clipboard',
   }
   const personalName = getPersonalName(user)
   const firstName = personalName.split(/\s+/)[0] || ''
@@ -1219,6 +1225,8 @@ function App() {
     materials: 'Study materials',
     history: 'Exam history',
     payments: 'Payment history',
+    stores: 'Stores',
+    careers: 'Careers',
     admin: 'Admin dashboard',
   }
 
@@ -1336,15 +1344,8 @@ function App() {
     )
   }
 
-  if (route.path === '/divisions') {
-    return <DivisionHome user={user} navigate={navigate} logout={handleLogout} message={statusMessage} tone={statusTone} updateProfile={async (displayName) => {
-      const { data } = await api.put('/auth/profile', { displayName })
-      setUser(data.user)
-    }} />
-  }
-
   if (route.notFound) {
-    return <main className="auth-loading"><div><p>This page could not be found.</p><button type="button" onClick={() => navigate('/divisions')}>Go to divisions</button></div></main>
+    return <main className="auth-loading"><div><p>This page could not be found.</p><button type="button" onClick={() => navigate('/education/dashboard')}>Go to Education dashboard</button></div></main>
   }
 
   if (!route.division || divisionAccess.division !== route.division || divisionAccess.status === 'loading') {
@@ -1355,14 +1356,10 @@ function App() {
       <main className="auth-loading">
         <div role="alert">
           <p>{divisionAccess.status === 'denied' ? 'Your account does not have access to this division.' : 'Division access could not be verified. Please try again.'}</p>
-          <button type="button" onClick={() => navigate('/divisions')}>Back to divisions</button>
+          <button type="button" onClick={() => navigate('/education/dashboard')}>Back to Education dashboard</button>
         </div>
       </main>
     )
-  }
-
-  if (route.division !== 'education') {
-    return <DivisionEnvironment key={route.division} divisionId={route.division} user={user} navigate={navigate} logout={handleLogout} api={api} message={statusMessage} tone={statusTone} />
   }
 
   return (
@@ -1378,10 +1375,6 @@ function App() {
             <span>Education</span>
           </div>
         </div>
-
-        <button className="ecosystem-return" type="button" title="Nigrum divisions" onClick={() => { setMobileNavOpen(false); navigate('/divisions') }}>
-          <span aria-hidden="true">←</span><span className="ecosystem-return-label">Nigrum divisions</span>
-        </button>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
           <p className="sidebar-section-label">LEARNING</p>
@@ -1854,6 +1847,22 @@ function App() {
                 </section>
               </>
             )}
+          </section>
+        )}
+
+        {viewMode === 'stores' && (
+          <section className="stores-page">
+            <Suspense fallback={<p className="ag-loading" role="status">Loading Stores workspace…</p>}>
+              <StoresWorkspace api={api} user={user} />
+            </Suspense>
+          </section>
+        )}
+
+        {viewMode === 'careers' && (
+          <section className="careers-page">
+            <Suspense fallback={<p className="ag-loading" role="status">Loading Careers workspace…</p>}>
+              <RecruitmentWorkspace api={api} user={user} />
+            </Suspense>
           </section>
         )}
 

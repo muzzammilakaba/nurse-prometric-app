@@ -134,7 +134,7 @@ function RecruitmentWorkspace({ api, user }) {
     `Employer marked ${readable(status)}.`,
   )
 
-  if (loading) return <p className="ag-loading" role="status">Loading Recruitment workspace…</p>
+  if (loading) return <p className="ag-loading" role="status">Loading Careers workspace…</p>
   if (!data) return <section className="division-notice" role="alert"><p>{error}</p><button type="button" onClick={load}>Try again</button></section>
 
   const sections = [
@@ -151,7 +151,7 @@ function RecruitmentWorkspace({ api, user }) {
       {error && <div className="ag-feedback error" role="alert">{error}</div>}
       {notice && <div className="ag-feedback success" role="status">{notice}</div>}
       <section className="division-notice ag-intro">
-        <div><p className="ecosystem-kicker">RECRUITMENT WORKSPACE</p><h2>Find the right next step</h2>
+        <div><p className="ecosystem-kicker">CAREERS WORKSPACE</p><h2>Find the right next step</h2>
           <p>Build a candidate profile, explore verified employers, publish job opportunities and manage applications and interviews.</p></div>
       </section>
       <DivisionSectionNav sections={sections} />
